@@ -1,0 +1,289 @@
+{
+  "version": "1.0.0",
+  "project": "SkillBridge",
+  "description": "Firestore Database Blueprint and Schema Specification for SkillBridge Academia-Industry Ecosystem",
+  "collections": [
+    {
+      "name": "students",
+      "description": "Student candidate profiles with academic details, verified skills, and career interests.",
+      "security": {
+        "read": "Owner student (auth.uid == studentId) OR Institution (institutionId matching) OR Industry (if shareWithRecruiters == true)",
+        "create": "Owner student (isVerified must be false or omitted)",
+        "update": "Owner student (cannot mutate authoritative verification fields) OR Institution",
+        "delete": "Owner student"
+      },
+      "fields": {
+        "uid": "string (student UID)",
+        "fullName": "string",
+        "email": "string",
+        "institutionId": "string",
+        "institutionName": "string",
+        "degree": "string",
+        "branch": "string",
+        "graduationYear": "number",
+        "skills": "array of Skill",
+        "certifications": "array of Certification",
+        "projects": "array of Project",
+        "experience": "array of Experience",
+        "readinessScore": "number (0-100)",
+        "shareWithRecruiters": "boolean",
+        "isVerified": "boolean",
+        "createdAt": "timestamp",
+        "updatedAt": "timestamp"
+      }
+    },
+    {
+      "name": "industries",
+      "description": "Enterprise and industry hiring partner organizational profiles.",
+      "security": {
+        "read": "Authenticated users",
+        "write": "Owner industry (auth.uid == industryId && role == 'INDUSTRY')"
+      },
+      "fields": {
+        "id": "string",
+        "companyName": "string",
+        "sector": "string",
+        "website": "string",
+        "description": "string",
+        "location": "string",
+        "contactEmail": "string",
+        "verified": "boolean"
+      }
+    },
+    {
+      "name": "opportunities",
+      "description": "Published and draft internship / job postings from verified industry partners.",
+      "security": {
+        "read": "Published opportunities readable by authenticated users; drafts/closed readable by owner industry or institutions",
+        "create": "Industry partner (industryId == auth.uid)",
+        "update": "Owner industry",
+        "delete": "Owner industry"
+      },
+      "fields": {
+        "id": "string",
+        "industryId": "string",
+        "companyName": "string",
+        "title": "string",
+        "type": "string (INTERNSHIP | FULL_TIME | PART_TIME | APPRENTICESHIP)",
+        "workplaceType": "string (REMOTE | HYBRID | ON_SITE)",
+        "location": "string",
+        "stipend": "string",
+        "description": "string",
+        "requiredSkills": "array of { name: string, score: number, mandatory: boolean }",
+        "preferredInterests": "array of string",
+        "eligibility": "object",
+        "status": "string (DRAFT | PUBLISHED | CLOSED | ARCHIVED)",
+        "appliedCount": "number",
+        "applicationDeadline": "string (ISO)",
+        "createdAt": "timestamp",
+        "updatedAt": "timestamp"
+      }
+    },
+    {
+      "name": "assessments",
+      "description": "Standardized skill evaluation catalog managed by institutions.",
+      "security": {
+        "read": "Published assessments readable by authenticated users; drafts by institutions",
+        "write": "Institutions only"
+      },
+      "fields": {
+        "id": "string",
+        "title": "string",
+        "description": "string",
+        "category": "string",
+        "skills": "array of { skillName: string, weight: number }",
+        "durationMinutes": "number",
+        "status": "string (DRAFT | PUBLISHED | ARCHIVED)",
+        "questions": "array of Question (authoritative answers stored server-side)",
+        "createdAt": "timestamp"
+      }
+    },
+    {
+      "name": "assessmentResults",
+      "description": "Deterministic, server-authoritative skill assessment results.",
+      "security": {
+        "read": "Candidate student (studentId == auth.uid) OR Institution",
+        "write": "Deny all client writes (Cloud Function submitAssessmentAuthoritative only)"
+      },
+      "fields": {
+        "id": "string",
+        "assessmentId": "string",
+        "assessmentTitle": "string",
+        "studentId": "string",
+        "studentName": "string",
+        "overallScore": "number (0-100)",
+        "skillScores": "array of { skillName: string, score: number, earnedPoints: number, totalPoints: number }",
+        "attemptNumber": "number",
+        "submittedAt": "timestamp",
+        "serverAuthoritative": "boolean"
+      }
+    },
+    {
+      "name": "certifications",
+      "description": "Student certifications with institutional verification workflow.",
+      "security": {
+        "read": "Candidate, Institution, or Industry",
+        "create": "Student (status cannot be VERIFIED directly)",
+        "update": "Institution (for verification) OR Student (non-authoritative fields only)",
+        "delete": "Owner student OR Institution"
+      },
+      "fields": {
+        "id": "string",
+        "studentId": "string",
+        "name": "string",
+        "issuingOrganization": "string",
+        "issueDate": "string",
+        "expiryDate": "string",
+        "credentialId": "string",
+        "credentialUrl": "string",
+        "status": "string (SELF_DECLARED | PENDING_VERIFICATION | VERIFIED | REJECTED | EXPIRED)",
+        "verifiedByInstitutionId": "string",
+        "verifiedAt": "timestamp"
+      }
+    },
+    {
+      "name": "applications",
+      "description": "Student applications to opportunities governed by deterministic recruitment state machine.",
+      "security": {
+        "read": "Candidate student OR Opportunity industry owner",
+        "create": "Deny client create (Cloud Function createApplicationAuthoritative only)",
+        "update": "Deny direct status updates (Cloud Functions only)",
+        "delete": "Deny all deletes"
+      },
+      "fields": {
+        "id": "string (deterministic: studentId_opportunityId)",
+        "opportunityId": "string",
+        "studentId": "string",
+        "industryId": "string",
+        "status": "string (APPLIED | UNDER_REVIEW | SHORTLISTED | INTERVIEW | SELECTED | REJECTED | WITHDRAWN)",
+        "appliedAt": "timestamp",
+        "updatedAt": "timestamp",
+        "statusHistory": "array of StatusTransition",
+        "coverLetter": "string",
+        "resumeUrl": "string"
+      }
+    },
+    {
+      "name": "placements",
+      "description": "Formal placement offers, acceptance tracking, and employment records.",
+      "security": {
+        "read": "Candidate student OR Industry partner OR Institution",
+        "create": "Industry partner (industryId == auth.uid)",
+        "update": "Industry partner OR Student (acceptance/decline)",
+        "delete": "Deny all deletes"
+      },
+      "fields": {
+        "id": "string",
+        "applicationId": "string",
+        "opportunityId": "string",
+        "studentId": "string",
+        "industryId": "string",
+        "status": "string (OFFERED | ACCEPTED | DECLINED | JOINED | COMPLETED | CANCELLED)",
+        "offeredAt": "timestamp",
+        "joiningDate": "string",
+        "ctcAnnual": "number",
+        "stipendMonthly": "number"
+      }
+    },
+    {
+      "name": "publicPassports",
+      "description": "Verified digital skill passport for public verification, stripped of PII.",
+      "security": {
+        "read": "Public (if isPublic == true) OR Owner student",
+        "write": "Deny client writes (Cloud Function publishPublicPassport only)"
+      },
+      "fields": {
+        "id": "string (studentId)",
+        "studentId": "string",
+        "fullName": "string",
+        "institutionName": "string",
+        "degree": "string",
+        "branch": "string",
+        "skills": "array of VerifiedSkill",
+        "verifiedCertifications": "array of VerifiedCertification",
+        "projects": "array of Project",
+        "readinessScore": "number",
+        "ledgerHash": "string",
+        "isPublic": "boolean",
+        "publishedAt": "timestamp"
+      }
+    },
+    {
+      "name": "mentorshipRequests",
+      "description": "Mentorship engagement requests between students and industry professionals.",
+      "security": {
+        "read": "Candidate student OR Recipient industry mentor",
+        "create": "Student (status == 'PENDING')",
+        "update": "Student (cancel pending) OR Industry mentor (accept/decline/complete)",
+        "delete": "Deny delete"
+      },
+      "fields": {
+        "id": "string",
+        "studentId": "string",
+        "industryId": "string",
+        "topic": "string",
+        "message": "string",
+        "status": "string (PENDING | ACCEPTED | DECLINED | COMPLETED | CANCELLED)",
+        "createdAt": "timestamp"
+      }
+    },
+    {
+      "name": "facultyCollaborations",
+      "description": "Curriculum, capstone, and research collaboration proposals between academia and industry.",
+      "security": {
+        "read": "Institution owner OR Associated industry partner",
+        "create": "Institution",
+        "update": "Institution",
+        "delete": "Institution"
+      },
+      "fields": {
+        "id": "string",
+        "institutionId": "string",
+        "industryId": "string",
+        "title": "string",
+        "type": "string (CURRICULUM_REVIEW | GUEST_LECTURE | JOINT_CAPSTONE | HACKATHON_SPONSORSHIP | RESEARCH)",
+        "status": "string (PROPOSED | UNDER_REVIEW | APPROVED | ACTIVE | COMPLETED | REJECTED)",
+        "createdAt": "timestamp"
+      }
+    },
+    {
+      "name": "auditLogs",
+      "description": "Immutable security and compliance event audit log.",
+      "security": {
+        "read": "Institution coordinators / admin claims",
+        "write": "Deny all client writes (Cloud Functions only)"
+      },
+      "fields": {
+        "id": "string",
+        "action": "string",
+        "performedBy": "string",
+        "targetUid": "string",
+        "timestamp": "timestamp",
+        "metadata": "object"
+      }
+    },
+    {
+      "name": "notifications",
+      "description": "In-app notifications for status transitions, assessments, and messages.",
+      "security": {
+        "read": "Recipient user (userId == auth.uid)",
+        "update": "Recipient user (isRead flag only)",
+        "delete": "Recipient user",
+        "create": "Deny client writes (Server/Cloud Functions only)"
+      },
+      "fields": {
+        "id": "string",
+        "userId": "string",
+        "title": "string",
+        "message": "string",
+        "type": "string",
+        "read": "boolean",
+        "createdAt": "timestamp"
+      }
+    }
+  ],
+  "customClaims": {
+    "roles": ["STUDENT", "INDUSTRY", "INSTITUTION"],
+    "adminFlag": "admin"
+  }
+}

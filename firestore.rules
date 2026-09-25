@@ -1,0 +1,393 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // --- Core Helper Functions ---
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isUser(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function hasApprovedRole(role) {
+      return isAuthenticated() 
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == role
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.approvalStatus == 'APPROVED';
+    }
+
+    function isStudent() {
+      return hasApprovedRole('STUDENT');
+    }
+
+    function isIndustry() {
+      return hasApprovedRole('INDUSTRY');
+    }
+
+    function isInstitution() {
+      return hasApprovedRole('INSTITUTION');
+    }
+
+    function isPlatformAdmin() {
+      return isAuthenticated() && (
+        ('platformAdmin' in request.auth.token && request.auth.token.platformAdmin == true) || 
+        ('admin' in request.auth.token && request.auth.token.admin == true)
+      );
+    }
+
+    // Prevents students from self-verifying or mutating authoritative institutional fields
+    function notModifyingAuthoritativeStudentFields() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'isVerified',
+        'verified',
+        'verifiedStatus',
+        'verificationBadge',
+        'institutionVerification',
+        'verifiedByInstitutionId'
+      ]);
+    }
+
+    // --- 0. users collection (Authoritative Role Source) ---
+    match /users/{userId} {
+      allow get: if request.auth != null && request.auth.uid == userId;
+      allow read: if isPlatformAdmin();
+      allow create: if request.auth != null && request.auth.uid == userId
+        && request.resource.data.role in ['STUDENT', 'INDUSTRY', 'INSTITUTION']
+        && (
+             (request.resource.data.role == 'STUDENT' && request.resource.data.approvalStatus == 'APPROVED')
+          || (request.resource.data.role in ['INDUSTRY', 'INSTITUTION'] && request.resource.data.approvalStatus == 'PENDING')
+        )
+        && (!('platformAdmin' in request.resource.data) || request.resource.data.platformAdmin == false)
+        && (!('admin' in request.resource.data) || request.resource.data.admin == false)
+        && (!('faculty' in request.resource.data) || request.resource.data.faculty == false);
+        
+      allow update: if isPlatformAdmin() || (
+        request.auth != null && request.auth.uid == userId
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'approvalStatus', 'platformAdmin', 'admin'])
+      );
+      allow delete: if false;
+    }
+
+    // --- 1. students collection ---
+    // Student can read/write ONLY their own private profile; no unauthorized access
+    match /students/{studentId} {
+      allow read: if isUser(studentId)
+        || (isInstitution() && (resource.data.institutionId == request.auth.token.institutionId || !('institutionId' in resource.data)))
+        || (isIndustry() && resource.data.shareWithRecruiters == true);
+
+      allow create: if isUser(studentId)
+        && getAfter(/databases/$(database)/documents/users/$(studentId)).data.role == 'STUDENT'
+        && getAfter(/databases/$(database)/documents/users/$(studentId)).data.approvalStatus == 'APPROVED'
+        && !existsAfter(/databases/$(database)/documents/industries/$(studentId))
+        && !existsAfter(/databases/$(database)/documents/institutions/$(studentId))
+        && (!request.resource.data.keys().hasAny(['isVerified', 'verified', 'verifiedStatus']) || request.resource.data.isVerified == false);
+
+      allow update: if (isUser(studentId) && notModifyingAuthoritativeStudentFields())
+                    || isInstitution();
+
+      allow delete: if isUser(studentId);
+    }
+
+    // --- 2. industries collection ---
+    // Industry can manage ONLY its own company profile
+    match /industries/{industryId} {
+      allow read: if isAuthenticated();
+      allow create: if isUser(industryId)
+        && getAfter(/databases/$(database)/documents/users/$(industryId)).data.role == 'INDUSTRY'
+        && !existsAfter(/databases/$(database)/documents/students/$(industryId))
+        && !existsAfter(/databases/$(database)/documents/institutions/$(industryId))
+        && request.resource.data.status == 'PENDING_APPROVAL';
+      allow update, delete: if isUser(industryId) && isIndustry();
+    }
+
+    // --- 2b. institutions collection ---
+    match /institutions/{institutionId} {
+      allow read: if isAuthenticated();
+      allow create: if isUser(institutionId)
+        && getAfter(/databases/$(database)/documents/users/$(institutionId)).data.role == 'INSTITUTION'
+        && !existsAfter(/databases/$(database)/documents/students/$(institutionId))
+        && !existsAfter(/databases/$(database)/documents/industries/$(institutionId))
+        && request.resource.data.status == 'PENDING_APPROVAL';
+      allow update, delete: if isUser(institutionId) && isInstitution();
+    }
+
+    // --- 3. opportunities collection ---
+    // Students can read ONLY published opportunities; unpublished/draft/closed/archived restricted to owners & institutions
+    match /opportunities/{opportunityId} {
+      allow read: if (isAuthenticated() && resource.data.status == 'PUBLISHED')
+        || (isIndustry() && resource.data.industryId == request.auth.uid)
+        || isInstitution();
+
+      allow create: if isIndustry()
+        && request.resource.data.industryId == request.auth.uid;
+
+      allow update, delete: if isIndustry()
+        && resource.data.industryId == request.auth.uid
+        && request.resource.data.industryId == request.auth.uid;
+    }
+
+    // --- 4. assessments collection (Catalog) ---
+    // Students can read ONLY published assessments; drafts/archived restricted to institutions
+    match /assessments/{assessmentId} {
+      allow read: if isAuthenticated() && (resource.data.status == 'PUBLISHED' || isInstitution());
+      allow write: if isInstitution();
+    }
+
+    // --- 5. assessmentResults collection ---
+    // Student can read ONLY their own assessment results
+    // Results are server-authoritative: clients CANNOT directly create, update or delete authoritative results
+    match /assessmentResults/{resultId} {
+      allow read: if (isAuthenticated() && resource.data.studentId == request.auth.uid)
+        || (isInstitution() && (resource.data.institutionId == request.auth.token.institutionId || !('institutionId' in resource.data)));
+      allow create, update, delete: if false; // Server-authoritative Cloud Function submitAssessmentAuthoritative only
+    }
+
+    // --- 6. certifications collection ---
+    // Student cannot self-verify certifications; institution performs verified accreditations
+    match /certifications/{certId} {
+      allow read: if (isAuthenticated() && resource.data.studentId == request.auth.uid)
+        || isInstitution()
+        || isIndustry();
+
+      allow create: if isAuthenticated()
+        && request.resource.data.studentId == request.auth.uid
+        && (!request.resource.data.keys().hasAny(['status', 'verified']) || request.resource.data.status != 'VERIFIED');
+
+      allow update: if isInstitution()
+        || (isAuthenticated()
+            && resource.data.studentId == request.auth.uid
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'verified', 'verifiedByInstitutionId']));
+
+      allow delete: if (isAuthenticated() && resource.data.studentId == request.auth.uid) || isInstitution();
+    }
+
+    // --- 7. applications collection ---
+    // Student reads ONLY own applications, cannot read another student's applications
+    // Students CANNOT directly create applications (must use createApplicationAuthoritative)
+    // Direct browser writes to authoritative application status are strictly denied (must use updateApplicationStatusAuthoritative / withdrawApplicationAuthoritative)
+    // Industry accesses applications belonging ONLY to its own opportunities; cannot access another industry's
+    // Institutions do NOT receive unrestricted application access in this phase
+    match /applications/{applicationId} {
+      allow read: if (isAuthenticated() && resource.data.studentId == request.auth.uid)
+        || (isIndustry() && resource.data.industryId == request.auth.uid);
+
+      // Direct client creation is forbidden; must use authoritative Cloud Function
+      allow create: if false;
+
+      // Direct browser writes to application status are strictly denied; status mutations require Cloud Functions
+      // Immutable keys (studentId, industryId, opportunityId) cannot be altered
+      allow update: if (isIndustry() && resource.data.industryId == request.auth.uid
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.industryId == resource.data.industryId
+          && request.resource.data.opportunityId == resource.data.opportunityId)
+        || (isAuthenticated() && resource.data.studentId == request.auth.uid
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.industryId == resource.data.industryId
+          && request.resource.data.opportunityId == resource.data.opportunityId);
+
+      allow delete: if false;
+    }
+
+    // --- 8. interviews collection ---
+    // Industry manages only interviews for its own opportunities
+    match /interviews/{interviewId} {
+      allow read: if (isAuthenticated() && resource.data.studentId == request.auth.uid)
+        || (isIndustry() && resource.data.industryId == request.auth.uid)
+        || isInstitution();
+
+      allow create, update, delete: if isIndustry()
+        && (resource == null || resource.data.industryId == request.auth.uid)
+        && request.resource.data.industryId == request.auth.uid;
+    }
+
+    // --- 9. learningResources collection ---
+    // Students can read active resources; institutions manage curriculum
+    match /learningResources/{resourceId} {
+      allow read: if (isAuthenticated() && resource.data.isActive == true) || isInstitution();
+      allow write: if isInstitution();
+    }
+
+    // --- 10. learningProgress collection ---
+    // Student reads/updates ONLY their own learning progress; cannot change studentId
+    match /learningProgress/{progressId} {
+      allow read: if (isAuthenticated() && resource.data.studentId == request.auth.uid)
+        || isInstitution();
+      allow create: if isAuthenticated()
+        && request.resource.data.studentId == request.auth.uid;
+      allow update: if isAuthenticated()
+        && resource.data.studentId == request.auth.uid
+        && request.resource.data.studentId == resource.data.studentId;
+      allow delete: if isAuthenticated() && resource.data.studentId == request.auth.uid;
+    }
+
+    // --- 11. publicPassports collection ---
+    // Publicly readable ONLY if isPublic == true or the passport belongs to the authenticated student
+    // Client writes strictly forbidden (server-authoritative Cloud Function publishPublicPassport only)
+    match /publicPassports/{passportId} {
+      allow read: if resource.data.isPublic == true || (isAuthenticated() && request.auth.uid == passportId);
+      allow write: if false; // Server-authoritative Cloud Function publishPublicPassport only
+    }
+
+    // --- 12. mentorshipRequests collection ---
+    // Student: create own request, read own requests, cancel eligible own request
+    // Industry: read requests addressed to own industry account (industryId), accept/decline/complete only own relationships
+    // Institution: no unrestricted mentorship access
+    // Unauthenticated: no access
+    match /mentorshipRequests/{requestId} {
+      allow read: if isAuthenticated() && (
+        (resource.data.studentId == request.auth.uid) ||
+        (isIndustry() && resource.data.industryId == request.auth.uid)
+      );
+
+      // Student can create request; studentId MUST match auth.uid; status MUST start as PENDING
+      allow create: if isStudent()
+        && request.resource.data.studentId == request.auth.uid
+        && request.resource.data.status == 'PENDING';
+
+      // Status updates:
+      // - Student can only CANCEL their own pending request (cannot self-accept, cannot change status arbitrarily)
+      // - Industry mentor can ACCEPT, DECLINE, or COMPLETE requests addressed to their industryId
+      allow update: if isAuthenticated() && (
+        (isStudent() && resource.data.studentId == request.auth.uid
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.industryId == resource.data.industryId
+          && resource.data.status == 'PENDING'
+          && request.resource.data.status == 'CANCELLED')
+        ||
+        (isIndustry() && resource.data.industryId == request.auth.uid
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.industryId == resource.data.industryId)
+      );
+
+      allow delete: if false; // Audit retention
+    }
+
+    // --- 13. facultyCollaborations collection ---
+    // Institution: manage own institution collaborations
+    // Industry: access only explicitly associated collaborations
+    // Unauthenticated / other roles: no access
+    match /facultyCollaborations/{collabId} {
+      allow read: if (isInstitution() && (resource.data.institutionId == request.auth.token.institutionId || resource.data.institutionId == request.auth.uid))
+        || (isIndustry() && resource.data.industryId == request.auth.uid);
+
+      allow create: if isInstitution()
+        && (request.resource.data.institutionId == request.auth.token.institutionId || request.resource.data.institutionId == request.auth.uid);
+
+      allow update, delete: if isInstitution()
+        && (resource.data.institutionId == request.auth.token.institutionId || resource.data.institutionId == request.auth.uid)
+        && (request.resource.data.institutionId == resource.data.institutionId);
+    }
+
+    // --- 14. careerTargets & studentCareerTargets collections ---
+    // Official Career Targets: Authenticated users can read active targets; Only institutions can manage official targets.
+    // Students and Industry cannot modify official career targets.
+    match /careerTargets/{targetId} {
+      allow read: if isAuthenticated();
+      allow write: if isInstitution();
+    }
+
+    // Student Career Target Preferences: Student can read/write ONLY their own preferences.
+    match /studentCareerTargets/{studentId} {
+      allow read: if isUser(studentId) || isInstitution();
+      allow write: if isUser(studentId);
+    }
+
+    // --- 15. notifications collection ---
+    // User can read/update/delete ONLY their own notifications (recipientId == auth.uid)
+    // Client creation is forbidden; notifications are server/service-authoritative
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() && (resource.data.recipientId == request.auth.uid || resource.data.userId == request.auth.uid);
+      allow update: if isAuthenticated() && (resource.data.recipientId == request.auth.uid || resource.data.userId == request.auth.uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt']);
+      allow delete: if isAuthenticated() && (resource.data.recipientId == request.auth.uid || resource.data.userId == request.auth.uid);
+      allow create: if false; // Server/Cloud Function authoritative
+    }
+
+    // --- 16. auditLogs collection ---
+    match /auditLogs/{logId} {
+      allow read: if isInstitution() || isPlatformAdmin();
+      allow write: if false; // Server-authoritative only
+    }
+
+    // --- 17. placements collection ---
+    // Student can read own placements, accept/decline offered placements
+    // Industry manages placements for its opportunities (offer, fulfill)
+    // Institution has aggregate read access
+    match /placements/{placementId} {
+      allow read: if (isAuthenticated() && resource.data.studentId == request.auth.uid)
+        || (isIndustry() && resource.data.industryId == request.auth.uid)
+        || isInstitution();
+
+      allow create: if isIndustry()
+        && request.resource.data.industryId == request.auth.uid;
+
+      allow update: if (isIndustry() && resource.data.industryId == request.auth.uid
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.industryId == resource.data.industryId)
+        || (isAuthenticated() && resource.data.studentId == request.auth.uid
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.industryId == resource.data.industryId);
+
+      allow delete: if false;
+    }
+
+    // --- 18. projects collection (Canonical Student Projects) ---
+    // Students can read, create, update, delete their own projects.
+    // Public/recruiters can read projects.
+    // Students CANNOT self-verify projects (mutating verified, verifiedBy, verifiedAt restricted to institutions).
+    match /projects/{projectId} {
+      allow read: if true;
+      allow create: if isAuthenticated()
+        && request.resource.data.studentId == request.auth.uid
+        && (!request.resource.data.keys().hasAny(['verified', 'verifiedBy', 'verifiedAt']) || request.resource.data.verified == false);
+      allow update: if (isAuthenticated()
+          && resource.data.studentId == request.auth.uid
+          && request.resource.data.studentId == resource.data.studentId
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['verified', 'verifiedBy', 'verifiedAt']))
+        || isInstitution();
+      allow delete: if isAuthenticated() && resource.data.studentId == request.auth.uid;
+    }
+
+    // --- 19. conversations collection (Phase 21) ---
+    // Authenticated participants can read their own conversations
+    // Writes are server-authoritative (Cloud Functions) except participant readState updates
+    match /conversations/{conversationId} {
+      allow read: if isAuthenticated() && request.auth.uid in resource.data.participantIds;
+
+      // Allow participant to update ONLY their own readState field
+      allow update: if isAuthenticated()
+        && request.auth.uid in resource.data.participantIds
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readState'])
+        && request.resource.data.participantIds == resource.data.participantIds
+        && request.resource.data.type == resource.data.type
+        && request.resource.data.relationshipId == resource.data.relationshipId
+        && request.resource.data.createdBy == resource.data.createdBy;
+
+      allow create, delete: if false; // Server-authoritative Cloud Function only
+
+      // --- Messages subcollection ---
+      // Participants can read messages; writes are server-authoritative
+      match /messages/{messageId} {
+        allow read: if isAuthenticated()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+        allow create, update, delete: if false; // Server-authoritative Cloud Function only
+      }
+    }
+
+    // --- 20. moderationReports collection (Phase 21) ---
+    // Only platform admins and institutions can read moderation reports
+    // Writes are server-authoritative
+    match /moderationReports/{reportId} {
+      allow read: if isInstitution() || isPlatformAdmin();
+      allow write: if false; // Server-authoritative Cloud Function only
+    }
+
+    // --- DEFAULT DENY ALL OTHER PATHS ---
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,75 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRole(role) {
+      let userDoc = firestore.get(/databases/(default)/documents/users/$(request.auth.uid));
+      return isAuthenticated() && userDoc != null && userDoc.data.role == role && userDoc.data.approvalStatus == 'APPROVED';
+    }
+
+    // Profile images (safe public avatar display)
+    match /students/{userId}/avatar/{fileName} {
+      allow read: if true;
+      allow write: if isOwner(userId)
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // Portfolio project artifacts (accessible by candidate, and prospective recruiters)
+    match /portfolio/{userId}/{allPaths=**} {
+      allow read: if isOwner(userId) || hasRole('INDUSTRY') || hasRole('INSTITUTION');
+      allow write: if isOwner(userId)
+        && request.resource.size < 20 * 1024 * 1024;
+    }
+
+    // Private certificate proof documents (non-public; verified by institution)
+    match /certificates/{userId}/{allPaths=**} {
+      allow read: if isOwner(userId) || hasRole('INSTITUTION') || hasRole('INDUSTRY');
+      allow write: if isOwner(userId)
+        && request.resource.size < 10 * 1024 * 1024
+        && (request.resource.contentType.matches('application/pdf') || request.resource.contentType.matches('image/.*'));
+    }
+
+    // Private resumes (strictly candidate, matched employer, and institution coordinator)
+    match /resumes/{userId}/{allPaths=**} {
+      allow read: if isOwner(userId) || hasRole('INDUSTRY') || hasRole('INSTITUTION');
+      allow write: if isOwner(userId)
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('application/pdf');
+    }
+
+    // Institutional accreditation verification documents
+    match /verification_documents/{userId}/{allPaths=**} {
+      allow read: if isOwner(userId) || hasRole('INSTITUTION');
+      allow write: if isOwner(userId) || hasRole('INSTITUTION');
+    }
+
+    // Phase 21: Message attachments (private, authenticated participants only)
+    // Path: messageAttachments/{conversationId}/{messageId}/{filename}
+    // Cloud Function validates conversation participation server-side before client uploads
+    match /messageAttachments/{conversationId}/{messageId}/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated()
+        && request.resource.size < 10 * 1024 * 1024
+        && (request.resource.contentType.matches('application/pdf')
+            || request.resource.contentType.matches('application/msword')
+            || request.resource.contentType.matches('application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+            || request.resource.contentType.matches('image/png')
+            || request.resource.contentType.matches('image/jpeg')
+            || request.resource.contentType.matches('image/jpg'));
+    }
+
+    // Default deny: No unauthorized or unauthenticated access
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

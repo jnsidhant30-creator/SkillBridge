@@ -1,0 +1,1641 @@
+import * as functions from 'firebase-functions';
+import * as admin from 'firebase-admin';
+
+if (!admin.apps.length) {
+  admin.initializeApp();
+}
+
+const db = admin.firestore();
+const auth = admin.auth();
+
+export type ValidRole = 'STUDENT' | 'INDUSTRY' | 'INSTITUTION';
+
+export async function getAuthoritativeRole(uid: string) {
+  const doc = await db.collection('users').doc(uid).get();
+  if (!doc.exists) return null;
+  return doc.data();
+}
+
+export async function requireRole(uid: string, requiredRole: ValidRole | ValidRole[]) {
+  const userData = await getAuthoritativeRole(uid);
+  if (!userData) throw new functions.https.HttpsError('permission-denied', 'User not found');
+  const roles = Array.isArray(requiredRole) ? requiredRole : [requiredRole];
+  if (!roles.includes(userData.role) || userData.approvalStatus !== 'APPROVED') {
+    throw new functions.https.HttpsError('permission-denied', 'Missing or insufficient authoritative permissions.');
+  }
+  return userData;
+}
+
+/**
+ * 1. Trusted Role Assignment (Custom Claims)
+ * Assigns Custom Claims to Firebase Authentication user.
+ * Guarantees role enforcement at security rule layer:
+ * request.auth.token.role in ['STUDENT', 'INDUSTRY', 'INSTITUTION']
+ */
+export const setUserRoleClaim = functions.https.onCall(async (data: any, context: any) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
+  }
+
+  const { targetUid, role } = data;
+  const validRoles: ValidRole[] = ['STUDENT', 'INDUSTRY', 'INSTITUTION'];
+
+  if (!targetUid || !validRoles.includes(role)) {
+    throw new functions.https.HttpsError('invalid-argument', 'A valid targetUid and role are required.');
+  }
+
+  const callerClaims = context.auth.token || {};
+  const isSelfAssignment = context.auth.uid === targetUid;
+
+  if (isSelfAssignment && role === 'STUDENT') {
+    await auth.setCustomUserClaims(targetUid, { role: 'STUDENT' });
+    return { success: true, role: 'STUDENT' };
+  }
+
+  if (callerClaims.role !== 'INSTITUTION' && !callerClaims.admin) {
+    throw new functions.https.HttpsError('permission-denied', 'Only institutional authorities can grant institutional or enterprise claims.');
+  }
+
+  await auth.setCustomUserClaims(targetUid, { role });
+
+  // Record audit log
+  await db.collection('auditLogs').add({
+    action: 'SET_USER_ROLE_CLAIM',
+    targetUid,
+    role,
+    performedBy: context.auth.uid,
+    timestamp: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return { success: true, role };
+});
+
+/**
+ * 1.5 Trusted Role Synchronization (Recovery)
+ * Synchronizes the user's custom claim based on their authoritative Firestore profile.
+ * Provides a secure recovery path if a user successfully registered but failed claim assignment.
+ */
+export const syncUserRoleClaim = functions.https.onCall(async (data: any, context: any) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
+  }
+
+  const uid = context.auth.uid;
+
+  // Check authoritative collections in order of likelihood
+  const studentDoc = await db.collection('students').doc(uid).get();
+  if (studentDoc.exists) {
+    await auth.setCustomUserClaims(uid, { role: 'STUDENT' });
+    return { success: true, role: 'STUDENT' };
+  }
+
+  const industryDoc = await db.collection('industries').doc(uid).get();
+  if (industryDoc.exists) {
+    await auth.setCustomUserClaims(uid, { role: 'INDUSTRY' });
+    return { success: true, role: 'INDUSTRY' };
+  }
+
+  const institutionDoc = await db.collection('institutions').doc(uid).get();
+  if (institutionDoc.exists) {
+    await auth.setCustomUserClaims(uid, { role: 'INSTITUTION' });
+    return { success: true, role: 'INSTITUTION' };
+  }
+
+  throw new functions.https.HttpsError('not-found', 'User profile not found in any authoritative collection.');
+});
+
+/**
+ * 2. Public Passport Publisher (Server-Authoritative)
+ * Strips all private PII (email, phone, private documents, application statuses)
+ * and writes to publicPassports collection.
+ */
+export const publishPublicPassport = functions.https.onCall(async (data: any, context: any) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'Authentication required to publish passport.');
+  }
+
+  const studentUid = context.auth.uid;
+  const isPublic = data?.isPublic !== undefined ? Boolean(data.isPublic) : true;
+  const studentDoc = await db.collection('students').doc(studentUid).get();
+
+  if (!studentDoc.exists) {
+    throw new functions.https.HttpsError('not-found', 'Student profile does not exist.');
+  }
+
+  const raw = studentDoc.data() || {};
+
+  // Fetch verified certifications only
+  const certsSnap = await db
+    .collection('certifications')
+    .where('studentId', '==', studentUid)
+    .where('status', '==', 'VERIFIED')
+    .get();
+  const certDocs = certsSnap.docs.map((d) => d.data());
+  const combinedCerts = [...certDocs];
+  if (Array.isArray(raw.certifications)) {
+    for (const sc of raw.certifications) {
+      if (sc.status === 'VERIFIED' && !combinedCerts.some((c) => c.id === sc.id)) {
+        combinedCerts.push(sc);
+      }
+    }
+  }
+
+  // Fetch assessment results for assessed skills and evidence
+  const resultsSnap = await db
+    .collection('assessmentResults')
+    .where('studentId', '==', studentUid)
+    .get();
+  const assessmentResults = resultsSnap.docs.map((d) => d.data());
+
+  const assessedSkillMap = new Map<string, { assessmentTitle: string; score: number; completedAt: string }>();
+  assessmentResults.forEach((r: any) => {
+    if (Array.isArray(r.skillScores)) {
+      r.skillScores.forEach((ss: any) => {
+        const norm = (ss.skillName || '').trim().toLowerCase();
+        if (norm && (!assessedSkillMap.has(norm) || ss.score > (assessedSkillMap.get(norm)?.score || 0))) {
+          assessedSkillMap.set(norm, {
+            assessmentTitle: r.assessmentTitle || 'Proctored Assessment',
+            score: ss.score,
+            completedAt: r.submittedAt || '',
+          });
+        }
+      });
+    }
+  });
+
+  // Skills with strict 3-tier verification semantics: VERIFIED | ASSESSED | SELF_DECLARED
+  const skills = (raw.skills || []).map((s: any) => {
+    const norm = (s.name || '').trim().toLowerCase();
+    const assessmentInfo = assessedSkillMap.get(norm);
+    let status: 'SELF_DECLARED' | 'ASSESSED' | 'VERIFIED' = 'SELF_DECLARED';
+    if (s.verified) {
+      status = 'VERIFIED';
+    } else if (assessmentInfo) {
+      status = 'ASSESSED';
+    }
+
+    return {
+      name: s.name,
+      score: s.score || 0,
+      category: s.category || 'General',
+      status,
+      verified: Boolean(s.verified),
+      lastTested: s.lastTested || assessmentInfo?.completedAt || null,
+      assessmentEvidence: assessmentInfo || null,
+    };
+  });
+
+  // Canonical projects
+  const projectsSnap = await db
+    .collection('projects')
+    .where('studentId', '==', studentUid)
+    .get();
+  let projects = projectsSnap.docs.map((d) => d.data());
+  if (projects.length === 0 && Array.isArray(raw.projects)) {
+    projects = raw.projects.map((p: any, idx: number) => ({
+      id: `proj-std-${studentUid}-${idx}`,
+      studentId: studentUid,
+      title: p.title,
+      description: p.description,
+      technologies: p.technologies || [],
+      githubUrl: p.githubUrl || null,
+      liveUrl: p.liveUrl || null,
+      verified: false,
+    }));
+  }
+
+  // Sanitized assessment evidence (high-level summaries only, no raw exam questions/answers)
+  const assessmentEvidence = assessmentResults.map((r: any) => ({
+    id: r.id || `eval-${Math.random().toString(36).substring(2, 8)}`,
+    assessmentId: r.assessmentId,
+    assessmentTitle: r.assessmentTitle || 'Proctored Assessment',
+    overallScore: r.overallScore,
+    submittedAt: r.submittedAt || new Date().toISOString(),
+    attemptNumber: r.attemptNumber || 1,
+    skillScores: (r.skillScores || []).map((ss: any) => ({
+      skillName: ss.skillName,
+      score: ss.score,
+    })),
+  }));
+
+  // Learning evidence (completed courses - strictly evidence only, isVerifiedSkill: false)
+  const progressSnap = await db
+    .collection('learningProgress')
+    .where('studentId', '==', studentUid)
+    .where('status', '==', 'COMPLETED')
+    .get();
+  const learningEvidence = progressSnap.docs.map((d) => {
+    const p = d.data();
+    return {
+      id: `ev-lr-${p.id || d.id}`,
+      resourceId: p.resourceId,
+      resourceTitle: p.resourceTitle || 'Industry Competency Learning Module',
+      skillName: p.skillName || 'Technical Competency',
+      provider: p.provider || 'SkillBridge Academy',
+      completedAt: p.completedAt || new Date().toISOString(),
+      isVerifiedSkill: false,
+    };
+  });
+
+  const ledgerHash = `SB-LEDGER-${studentUid.slice(0, 8).toUpperCase()}-${Date.now().toString(16).toUpperCase()}`;
+
+  const sanitizedPassport = {
+    id: studentUid,
+    studentId: studentUid,
+    fullName: raw.fullName || raw.name || 'Verified Scholar',
+    headline: raw.bio || `${raw.degree || 'B.Tech'} candidate in ${raw.branch || 'Engineering'}`,
+    bio: raw.bio || '',
+    institutionName: raw.institutionName || raw.institution || 'Accredited Institution',
+    degree: raw.degree || 'Bachelor of Technology',
+    branch: raw.branch || '',
+    graduationYear: raw.graduationYear || null,
+    profilePhotoUrl: raw.profilePhotoUrl || null,
+    isPublic,
+    skills,
+    verifiedCertifications: combinedCerts.map((c: any) => ({
+      id: c.id,
+      name: c.name,
+      issuingOrganization: c.issuingOrganization || c.issuer,
+      credentialId: c.credentialId || null,
+      issueDate: c.issueDate || null,
+      expiryDate: c.expiryDate || null,
+      credentialUrl: c.credentialUrl || null,
+      verifiedAt: c.verifiedAt || null,
+      status: 'VERIFIED',
+    })),
+    projects,
+    assessmentEvidence,
+    learningEvidence,
+    readinessScore: raw.readinessScore || 0,
+    ledgerHash,
+    publishedAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  };
+
+  await db.collection('publicPassports').doc(studentUid).set(sanitizedPassport, { merge: true });
+
+  return { success: true, passportId: studentUid, passport: sanitizedPassport };
+});
+
+/**
+ * 3. Institutional Credential Verification
+ * Server-authoritative status mutation preventing candidate self-verification.
+ */
+export const verifyStudentCredential = functions.https.onCall(async (data: any, context: any) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
+  }
+  await requireRole(context.auth.uid, 'INSTITUTION');
+
+  const { studentUid, certificationId, skillId, verificationNotes } = data;
+
+  if (!studentUid) {
+    throw new functions.https.HttpsError('invalid-argument', 'studentUid is required.');
+  }
+
+  const studentRef = db.collection('students').doc(studentUid);
+  const studentSnap = await studentRef.get();
+
+  if (!studentSnap.exists) {
+    throw new functions.https.HttpsError('not-found', 'Student not found.');
+  }
+
+  const studentData = studentSnap.data() || {};
+
+  if (certificationId) {
+    const certRef = db.collection('certifications').doc(certificationId);
+    await certRef.set({
+      status: 'VERIFIED',
+      verifiedByInstitutionId: context.auth.uid,
+      verifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+      verificationNotes: verificationNotes || 'Verified by Institution Coordinator',
+    }, { merge: true });
+  }
+
+  if (skillId && studentData.skills) {
+    const updatedSkills = studentData.skills.map((s: any) => {
+      if (s.id === skillId || s.name === skillId) {
+        return { ...s, verified: true, verifiedBy: context.auth.uid };
+      }
+      return s;
+    });
+
+    await studentRef.update({
+      skills: updatedSkills,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+
+  // Audit trail
+  await db.collection('auditLogs').add({
+    action: 'VERIFY_STUDENT_CREDENTIAL',
+    studentUid,
+    certificationId: certificationId || null,
+    skillId: skillId || null,
+    verifiedBy: context.auth.uid,
+    timestamp: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return { success: true };
+});
+
+/**
+ * 4. Server-Authoritative Application Creation (Phase 5 Canonical Implementation)
+ * Validates student authentication, prevents duplicate applications with deterministic key in transaction,
+ * enforces PUBLISHED opportunity status, checks server-side deadline, rejects client-spoofed statuses/IDs,
+ * and sets initial status strictly to 'APPLIED'.
+ */
+export const createApplicationAuthoritative = functions.https.onCall(async (data: any, context: any) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated to apply.');
+  }
+
+  // 2. Verify role: Only students may submit applications
+  await requireRole(context.auth.uid, 'STUDENT');
+
+  // Authoritative studentId derived strictly from auth.uid
+  const studentId = context.auth.uid;
+  const { opportunityId, coverLetter, resumeUrl } = data || {};
+
+  if (!opportunityId || typeof opportunityId !== 'string') {
+    throw new functions.https.HttpsError('invalid-argument', 'opportunityId is required.');
+  }
+
+  // Deterministic application document ID to guarantee race-condition safe duplicate prevention
+  const deterministicAppId = `${studentId}_${opportunityId}`;
+  const appRef = db.collection('applications').doc(deterministicAppId);
+  const oppRef = db.collection('opportunities').doc(opportunityId);
+
+  // Fetch student profile snapshot
+  let studentData: any = {};
+  try {
+    const studentDoc = await db.collection('students').doc(studentId).get();
+    if (studentDoc.exists) {
+      studentData = studentDoc.data() || {};
+    }
+  } catch (err) {
+    console.warn('[createApplicationAuthoritative] Error loading student profile:', err);
+  }
+
+  let createdAppRecord: any = null;
+
+  await db.runTransaction(async (transaction: any) => {
+    // 1. Check if application already exists (deterministic key check)
+    const existingAppSnap = await transaction.get(appRef);
+    if (existingAppSnap.exists) {
+      throw new functions.https.HttpsError('already-exists', 'You have already applied to this opportunity.');
+    }
+
+    // Secondary duplicate query check for legacy document IDs
+    const duplicateQuerySnap = await db.collection('applications')
+      .where('studentId', '==', studentId)
+      .where('opportunityId', '==', opportunityId)
+      .limit(1)
+      .get();
+    if (!duplicateQuerySnap.empty) {
+      throw new functions.https.HttpsError('already-exists', 'You have already applied to this opportunity.');
+    }
+
+    // 2. Fetch and validate opportunity
+    const oppSnap = await transaction.get(oppRef);
+    if (!oppSnap.exists) {
+      throw new functions.https.HttpsError('not-found', 'Opportunity does not exist.');
+    }
+    const oppData = oppSnap.data() || {};
+
+    // 3. Validate opportunity status (reject DRAFT, CLOSED, ARCHIVED)
+    if (oppData.status !== 'PUBLISHED') {
+      throw new functions.https.HttpsError(
+        'failed-precondition',
+        `Cannot apply to an opportunity with status "${oppData.status}". Opportunity must be PUBLISHED.`
+      );
+    }
+
+    // 4. Validate application deadline using server-side time
+    const deadlineStr = oppData.applicationDeadline || oppData.deadline;
+    if (deadlineStr) {
+      const deadlineTime = deadlineStr.length === 10
+        ? new Date(`${deadlineStr}T23:59:59.999Z`).getTime()
+        : new Date(deadlineStr).getTime();
+      if (!isNaN(deadlineTime) && deadlineTime < Date.now()) {
+        throw new functions.https.HttpsError(
+          'failed-precondition',
+          'The application deadline for this opportunity has passed.'
+        );
+      }
+    }
+
+    // 5. Derive canonical industryId strictly from opportunity record
+    const authoritativeIndustryId = oppData.industryId || '';
+    if (!authoritativeIndustryId) {
+      throw new functions.https.HttpsError(
+        'failed-precondition',
+        'Opportunity does not have an associated enterprise industry partner.'
+      );
+    }
+
+    // 6. Build canonical application record with strictly LOCKED initial status: 'APPLIED'
+    const nowIso = new Date().toISOString();
+    createdAppRecord = {
+      id: deterministicAppId,
+      opportunityId,
+      studentId,
+      industryId: authoritativeIndustryId,
+      status: 'APPLIED', // Locked initial status: client cannot supply any other status
+      appliedAt: nowIso,
+      updatedAt: nowIso,
+      coverLetter: typeof coverLetter === 'string' ? coverLetter.trim().slice(0, 5000) : undefined,
+      resumeUrl: typeof resumeUrl === 'string' ? resumeUrl.trim() : (studentData.resumeUrl || undefined),
+      // Server-derived convenience snapshots
+      opportunityTitle: oppData.title || '',
+      companyName: oppData.companyName || '',
+      opportunityType: oppData.type || 'INTERNSHIP',
+      studentName: studentData.fullName || studentData.name || 'Student Candidate',
+      studentEmail: studentData.email || context.auth.token?.email || '',
+      studentBranch: studentData.branch || '',
+      studentDegree: studentData.degree || '',
+      studentLocation: studentData.location || '',
+      studentReadinessScore: studentData.readinessScore || 0,
+    };
+
+    // 7. Write application and increment applied count atomically
+    transaction.set(appRef, createdAppRecord);
+    transaction.update(oppRef, {
+      appliedCount: admin.firestore.FieldValue.increment(1),
+      updatedAt: nowIso,
+    });
+  });
+
+  // Send notification to industry recruiter
+  if (createdAppRecord && createdAppRecord.industryId) {
+    try {
+      await db.collection('notifications').add({
+        userId: createdAppRecord.industryId,
+        title: 'New Applicant Received',
+        message: `A candidate has submitted an application for ${createdAppRecord.opportunityTitle || 'your opportunity'}.`,
+        type: 'APPLICATION',
+        read: false,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    } catch (notifErr) {
+      console.warn('[createApplicationAuthoritative] Notification dispatch notice:', notifErr);
+    }
+  }
+
+  return { success: true, applicationId: deterministicAppId, application: createdAppRecord };
+});
+
+/**
+ * Server-Authoritative Application Withdrawal (Phase 5 Limited Scope)
+ * Allows students to withdraw their own application strictly when in 'APPLIED' status (APPLIED -> WITHDRAWN).
+ */
+export const withdrawApplicationAuthoritative = functions.https.onCall(async (data: any, context: any) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated to withdraw an application.');
+  }
+
+  const { applicationId } = data || {};
+  if (!applicationId || typeof applicationId !== 'string') {
+    throw new functions.https.HttpsError('invalid-argument', 'applicationId is required.');
+  }
+
+  const callerUid = context.auth.uid;
+  const appRef = db.collection('applications').doc(applicationId);
+
+  return await db.runTransaction(async (transaction: any) => {
+    const appSnap = await transaction.get(appRef);
+    if (!appSnap.exists) {
+      throw new functions.https.HttpsError('not-found', 'Application does not exist.');
+    }
+
+    const appData = appSnap.data() || {};
+
+    // 1. Verify student ownership
+    if (appData.studentId !== callerUid) {
+      throw new functions.https.HttpsError('permission-denied', 'You can only withdraw your own applications.');
+    }
+
+    // 2. Verify state transition: Only APPLIED -> WITHDRAWN is allowed
+    if (appData.status !== 'APPLIED') {
+      throw new functions.https.HttpsError(
+        'failed-precondition',
+        `Only applications with status "APPLIED" can be withdrawn. Current status is "${appData.status}".`
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    transaction.update(appRef, {
+      status: 'WITHDRAWN',
+      updatedAt: nowIso,
+    });
+
+    // Log audit trail
+    const auditRef = db.collection('auditLogs').doc();
+    transaction.set(auditRef, {
+      action: 'WITHDRAW_APPLICATION',
+      applicationId,
+      studentId: callerUid,
+      previousStatus: 'APPLIED',
+      newStatus: 'WITHDRAWN',
+      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return { success: true, applicationId, status: 'WITHDRAWN' };
+  });
+});
+
+/**
+ * 5. Server-Authoritative Application Status Change
+ * Enforces state machine transitions, industry opportunity ownership, and logs to audit trail.
+ */
+export const updateApplicationStatusAuthoritative = functions.https.onCall(async (data: any, context: any) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
+  }
+
+  const callerUid = context.auth.uid;
+
+  // 1. Role verification: Only INDUSTRY users can execute recruitment transitions
+  await requireRole(callerUid, 'INDUSTRY');
+
+  const { applicationId, feedbackNotes } = data || {};
+  const targetStatus = (data?.requestedStatus || data?.newStatus || '').trim().toUpperCase();
+
+  if (!applicationId || typeof applicationId !== 'string') {
+    throw new functions.https.HttpsError('invalid-argument', 'Valid applicationId is required.');
+  }
+
+  if (!targetStatus) {
+    throw new functions.https.HttpsError('invalid-argument', 'Valid requestedStatus is required.');
+  }
+
+  const appRef = db.collection('applications').doc(applicationId);
+  const appSnap = await appRef.get();
+
+  if (!appSnap.exists) {
+    throw new functions.https.HttpsError('not-found', 'Application does not exist.');
+  }
+
+  const appData = appSnap.data() || {};
+  const currentStatus = appData.status || 'APPLIED';
+
+  // 2. Industry opportunity ownership verification:
+  // Check application.industryId == callerUid OR verify via opportunity.industryId == callerUid
+  let isOwner = appData.industryId === callerUid;
+  if (!isOwner && appData.opportunityId) {
+    const oppSnap = await db.collection('opportunities').doc(appData.opportunityId).get();
+    if (oppSnap.exists) {
+      const oppData = oppSnap.data() || {};
+      if (oppData.industryId === callerUid) {
+        isOwner = true;
+      }
+    }
+  }
+
+  if (!isOwner) {
+    throw new functions.https.HttpsError(
+      'permission-denied',
+      'Access denied: You can only update applications for your own enterprise opportunities.'
+    );
+  }
+
+  // 3. Status transition validity checks
+  // Industry cannot withdraw applications
+  if (targetStatus === 'WITHDRAWN') {
+    throw new functions.https.HttpsError(
+      'permission-denied',
+      'Industry recruiters cannot withdraw applications. Application withdrawal is student-controlled.'
+    );
+  }
+
+  // Terminal state check
+  if (currentStatus === 'SELECTED' || currentStatus === 'REJECTED' || currentStatus === 'WITHDRAWN') {
+    throw new functions.https.HttpsError(
+      'failed-precondition',
+      `Application is in terminal state "${currentStatus}". No further status transitions are permitted.`
+    );
+  }
+
+  const VALID_INDUSTRY_TRANSITIONS: Record<string, string[]> = {
+    APPLIED: ['UNDER_REVIEW', 'REJECTED'],
+    UNDER_REVIEW: ['SHORTLISTED', 'REJECTED'],
+    SHORTLISTED: ['INTERVIEW', 'REJECTED'],
+    INTERVIEW: ['SELECTED', 'REJECTED', 'SHORTLISTED'],
+  };
+
+  const allowedNext = VALID_INDUSTRY_TRANSITIONS[currentStatus] || [];
+  if (!allowedNext.includes(targetStatus)) {
+    throw new functions.https.HttpsError(
+      'failed-precondition',
+      `Illegal recruitment status transition from ${currentStatus} to ${targetStatus}. Allowed transitions: ${allowedNext.join(', ') || 'None'}.`
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  const historyEntry = {
+    status: targetStatus,
+    changedAt: nowIso,
+    changedBy: callerUid,
+    notes: feedbackNotes || `Recruitment status advanced to ${targetStatus}`,
+  };
+  const updatedHistory = [...(appData.statusHistory || []), historyEntry];
+
+  await appRef.update({
+    status: targetStatus,
+    statusHistory: updatedHistory,
+    feedbackNotes: feedbackNotes || appData.feedbackNotes || '',
+    updatedAt: nowIso,
+  });
+
+  // Notify student
+  if (appData.studentId) {
+    try {
+      await db.collection('notifications').add({
+        userId: appData.studentId,
+        title: 'Application Status Update',
+        message: `Your application for "${appData.opportunityTitle || 'Opportunity'}" has been updated to: ${targetStatus}.`,
+        type: 'APPLICATION_STATUS',
+        read: false,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    } catch (notifErr) {
+      console.warn('[updateApplicationStatusAuthoritative] Notification dispatch notice:', notifErr);
+    }
+  }
+
+  // Audit log
+  await db.collection('auditLogs').add({
+    action: 'UPDATE_APPLICATION_STATUS',
+    applicationId,
+    opportunityId: appData.opportunityId,
+    studentId: appData.studentId,
+    industryId: callerUid,
+    previousStatus: currentStatus,
+    newStatus: targetStatus,
+    updatedBy: callerUid,
+    timestamp: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return { success: true, status: targetStatus, applicationId };
+});
+
+/**
+ * 6. Server-Authoritative Interview Scheduler
+ * Confirms opportunity ownership and schedules interview.
+ */
+export const scheduleInterviewAuthoritative = functions.https.onCall(async (data: any, context: any) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
+  }
+  await requireRole(context.auth.uid, 'INDUSTRY');
+
+  const { applicationId, studentId, scheduledAt, meetingLink, round } = data;
+  const industryId = context.auth.uid;
+
+  const interviewId = `int_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+  await db.collection('interviews').doc(interviewId).set({
+    id: interviewId,
+    applicationId,
+    studentId,
+    industryId,
+    round: round || 'Technical Interview',
+    scheduledAt,
+    meetingLink: meetingLink || '',
+    status: 'SCHEDULED',
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  // Notify student
+  await db.collection('notifications').add({
+    userId: studentId,
+    title: 'Interview Scheduled',
+    message: `An interview for ${round || 'Technical Interview'} has been scheduled on ${scheduledAt}.`,
+    type: 'INTERVIEW',
+    read: false,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return { success: true, interviewId };
+});
+
+/**
+ * 7. Server-Authoritative Opportunity Matching Calculation
+ * Strictly enforces 50/15/15/10/5/5 deterministic weighting formula.
+ * Gemini is NEVER used for this calculation.
+ * 
+ * Enforcements:
+ * - Requires authenticated user with STUDENT role (or candidate context)
+ * - Derives studentId strictly from auth.uid (prevents cross-student matching)
+ * - Validates opportunity status is PUBLISHED (or OPEN) - rejects DRAFT/CLOSED/ARCHIVED
+ * - Loads canonical student profile and opportunity from database
+ * - Applies exact locked mathematical formula
+ * - Returns structured breakdown, skill details, strengths, gaps, and factual explanation
+ */
+export const calculateAuthoritativeOpportunityMatch = functions.https.onCall(async (data: any, context: any) => {
+  // 1. Verify authentication
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
+  }
+
+  // 2. Verify role: Only students may calculate matching for themselves
+  // 2. Verify role: Only students may calculate matching for themselves
+  await requireRole(context.auth.uid, 'STUDENT');
+
+  // 3. Authoritative studentId derived strictly from auth.uid - never trust client input
+  const studentId = context.auth.uid;
+  if (data?.studentId && data.studentId !== studentId) {
+    throw new functions.https.HttpsError('permission-denied', 'A student may calculate matching only for themselves.');
+  }
+
+  const { opportunityId } = data || {};
+  if (!opportunityId || typeof opportunityId !== 'string') {
+    throw new functions.https.HttpsError('invalid-argument', 'Valid opportunityId is required.');
+  }
+
+  // 4. Load canonical student profile
+  const studentDoc = await db.collection('students').doc(studentId).get();
+  if (!studentDoc.exists) {
+    throw new functions.https.HttpsError('not-found', 'Student profile does not exist.');
+  }
+  const student = studentDoc.data() || {};
+
+  // 5. Load requested opportunity
+  const oppDoc = await db.collection('opportunities').doc(opportunityId).get();
+  if (!oppDoc.exists) {
+    throw new functions.https.HttpsError('not-found', `Opportunity "${opportunityId}" does not exist.`);
+  }
+  const opportunity = oppDoc.data() || {};
+
+  // 6. Verify opportunity is PUBLISHED (reject DRAFT, CLOSED, ARCHIVED)
+  const oppStatus = opportunity.status;
+  if (oppStatus !== 'PUBLISHED' && oppStatus !== 'OPEN') {
+    throw new functions.https.HttpsError(
+      'failed-precondition',
+      `Cannot calculate match for an unpublished, draft, closed, or archived opportunity (current status: ${oppStatus}). Opportunity must be PUBLISHED.`
+    );
+  }
+
+  // Helper: Normalize strings
+  const normalize = (str: string): string => (str || '').trim().toLowerCase();
+
+  // ----------------------------------------------------
+  // 1. Skill Score (Max 50 points)
+  // ----------------------------------------------------
+  const studentSkillMap: Record<string, number> = {};
+  (student.skills || []).forEach((s: any) => {
+    const key = normalize(s.name);
+    studentSkillMap[key] = Math.max(studentSkillMap[key] || 0, Number(s.score) || 0);
+  });
+
+  const reqSkills: any[] = opportunity.requiredSkills || [];
+  let totalSkillFulfillmentRatio = 0;
+  const skillBreakdown: any[] = [];
+  const strengths: string[] = [];
+  const gaps: string[] = [];
+  let skillScoreRaw = 0;
+
+  if (reqSkills.length === 0) {
+    // Rule: If required skills are empty: skillScore = 0
+    skillScoreRaw = 0;
+  } else {
+    reqSkills.forEach((req: any) => {
+      const normKey = normalize(req.name);
+      const studentScore = studentSkillMap[normKey] || 0;
+      const reqScore = Number(req.score) <= 0 ? 0 : Number(req.score);
+      const gap = Math.max(reqScore - studentScore, 0);
+
+      let status = 'Major Gap';
+      let classification = 'Major Gap';
+      if (studentScore >= reqScore || reqScore === 0) {
+        status = 'Strong Match';
+        classification = 'Strong';
+        strengths.push(req.name);
+      } else if (gap <= 15) {
+        status = 'Needs Improvement';
+        classification = 'Needs Improvement';
+      } else {
+        status = 'Major Gap';
+        classification = 'Major Gap';
+        gaps.push(req.name);
+      }
+
+      const ratio = reqScore === 0 ? 1.0 : Math.min(studentScore / reqScore, 1.0);
+      const contribution = (ratio / reqSkills.length) * 50;
+      totalSkillFulfillmentRatio += ratio;
+
+      const weightedContribution = Number(contribution.toFixed(2));
+      skillBreakdown.push({
+        name: req.name,
+        requiredSkill: req.name,
+        studentScore,
+        requiredScore: reqScore,
+        gap,
+        status,
+        classification,
+        contribution: weightedContribution,
+        weightedContribution,
+      });
+    });
+
+    skillScoreRaw = (totalSkillFulfillmentRatio / reqSkills.length) * 50;
+  }
+
+  const skillScore = Number(Math.min(Math.max(skillScoreRaw, 0), 50).toFixed(2));
+
+  // ----------------------------------------------------
+  // 2. Qualification Score (Max 15 points)
+  // ----------------------------------------------------
+  let qualificationScore = 0;
+  const elig = opportunity.eligibility || {};
+  const hasDegreeReq = !!elig.minDegree && elig.minDegree.trim().length > 0;
+  const hasBranchReq = !!elig.branches && elig.branches.length > 0;
+
+  if (!hasDegreeReq && !hasBranchReq) {
+    // Rule: no qualification requirement = 15
+    qualificationScore = 15;
+  } else {
+    let degreeMatched = true;
+    let branchMatched = true;
+
+    if (hasDegreeReq) {
+      if (!student.degree) {
+        degreeMatched = false;
+      } else {
+        const sDeg = normalize(student.degree);
+        const reqDeg = normalize(elig.minDegree || '');
+        degreeMatched = sDeg.includes(reqDeg) || reqDeg.includes(sDeg);
+      }
+    }
+
+    if (hasBranchReq) {
+      if (!student.branch) {
+        branchMatched = false;
+      } else {
+        const sBranch = normalize(student.branch);
+        branchMatched = (elig.branches || []).some((b: string) => {
+          const normB = normalize(b);
+          return sBranch.includes(normB) || normB.includes(sBranch);
+        });
+      }
+    }
+
+    // Rule: degree match = 15, mismatch = 0
+    qualificationScore = degreeMatched && branchMatched ? 15 : 0;
+  }
+
+  // ----------------------------------------------------
+  // 3. Interest Score (Max 15 points)
+  // ----------------------------------------------------
+  let interestScore = 0;
+  const preferredInterests: string[] = opportunity.preferredInterests || [];
+
+  if (preferredInterests.length === 0) {
+    // Rule: no preferred interests = 15
+    interestScore = 15;
+  } else {
+    const studentInterests = (student.interests || []).map((i: string) => normalize(i));
+    const hasOverlap = preferredInterests.some((pi: string) => {
+      const normPi = normalize(pi);
+      return studentInterests.some((si: string) => si.includes(normPi) || normPi.includes(si));
+    });
+    // Rule: overlap = 15, no overlap = 0
+    interestScore = hasOverlap ? 15 : 0;
+  }
+
+  // ----------------------------------------------------
+  // 4. Experience Score (Max 10 points)
+  // ----------------------------------------------------
+  let experienceScore = 0;
+  const minExp = elig.minExperienceYears;
+  const hasExpReq = minExp !== undefined && minExp !== null && minExp > 0;
+
+  if (!hasExpReq) {
+    // Rule: no requirement = 10
+    experienceScore = 10;
+  } else {
+    let totalYears = 0;
+    (student.experience || []).forEach((exp: any) => {
+      const dur = (exp.duration || '').toLowerCase();
+      const yrMatch = dur.match(/(\d+(?:\.\d+)?)\s*year/);
+      const moMatch = dur.match(/(\d+(?:\.\d+)?)\s*month/);
+      if (yrMatch) {
+        totalYears += parseFloat(yrMatch[1]);
+      } else if (moMatch) {
+        totalYears += parseFloat(moMatch[1]) / 12;
+      } else {
+        totalYears += 0.25;
+      }
+    });
+
+    // Rule: meets minimum = 10, below minimum = 0
+    experienceScore = totalYears >= (minExp || 0) ? 10 : 0;
+  }
+
+  // ----------------------------------------------------
+  // 5. Location Score (Max 5 points)
+  // ----------------------------------------------------
+  let locationScore = 0;
+  const isRemote =
+    opportunity.workplaceType === 'REMOTE' ||
+    normalize(opportunity.location).includes('remote') ||
+    !opportunity.location ||
+    normalize(opportunity.location) === 'any';
+
+  if (isRemote) {
+    // Rule: no requirement = 5
+    locationScore = 5;
+  } else {
+    const sLoc = normalize(student.location || '');
+    const oLoc = normalize(opportunity.location || '');
+    const locReq = normalize(elig.locationRequirement || '');
+
+    const matchesCity = sLoc.length > 0 && (sLoc.includes(oLoc) || oLoc.includes(sLoc));
+    const matchesReq = locReq.length > 0 && sLoc.length > 0 && (sLoc.includes(locReq) || locReq.includes(sLoc));
+
+    // Rule: match = 5, mismatch = 0
+    locationScore = matchesCity || matchesReq ? 5 : 0;
+  }
+
+  // ----------------------------------------------------
+  // 6. Certification Score (Max 5 points)
+  // ----------------------------------------------------
+  let certificationScore = 0;
+  const reqCerts: string[] = elig.requiredCertifications || [];
+  const minCerts = Number(elig.minCerts) || 0;
+  const hasCertReq = reqCerts.length > 0 || minCerts > 0;
+
+  if (!hasCertReq) {
+    // Rule: no required certifications = 5
+    certificationScore = 5;
+  } else {
+    // Only VERIFIED certifications count
+    const verifiedCerts = (student.certifications || []).filter(
+      (c: any) => c.status === 'VERIFIED'
+    );
+
+    let allMatched = true;
+    if (reqCerts.length > 0) {
+      allMatched = reqCerts.every((rc: string) => {
+        const normRc = normalize(rc);
+        return verifiedCerts.some((vc: any) => {
+          const normVc = normalize(vc.name);
+          return normVc.includes(normRc) || normRc.includes(normVc);
+        });
+      });
+    }
+
+    if (minCerts > 0 && verifiedCerts.length < minCerts) {
+      allMatched = false;
+    }
+
+    // Rule: required certifications matched = 5, missing = 0
+    certificationScore = allMatched ? 5 : 0;
+  }
+
+  // ----------------------------------------------------
+  // 7. Overall Calculation & Rounding (0 - 100, 2 decimals)
+  // ----------------------------------------------------
+  const rawOverall =
+    skillScore +
+    qualificationScore +
+    interestScore +
+    experienceScore +
+    locationScore +
+    certificationScore;
+
+  const overallScore = Number(Math.min(Math.max(rawOverall, 0), 100).toFixed(2));
+
+  const breakdown = {
+    skillScore,
+    qualificationScore,
+    interestScore,
+    experienceScore,
+    locationScore,
+    certificationScore,
+    skill: skillScore,
+    qualification: qualificationScore,
+    interest: interestScore,
+    experience: experienceScore,
+    location: locationScore,
+    certification: certificationScore,
+  };
+
+  // Skill gaps classification
+  const studentMap: Record<string, number> = (student.skills || []).reduce(
+    (acc: Record<string, number>, s: any) => {
+      acc[normalize(s.name)] = Math.max(acc[normalize(s.name)] || 0, Number(s.score) || 0);
+      return acc;
+    },
+    {}
+  );
+
+  const skillGaps = reqSkills.map((req: any) => {
+    const normName = normalize(req.name);
+    const sScore = studentMap[normName] || 0;
+    const effectiveRequired = Number(req.score) <= 0 ? 0 : Number(req.score);
+    const gap = Math.max(effectiveRequired - sScore, 0);
+    const classification = gap <= 0 ? 'Strong' : gap <= 15 ? 'Needs Improvement' : 'Major Gap';
+    return {
+      skillName: req.name,
+      studentScore: sScore,
+      requiredScore: effectiveRequired,
+      gap,
+      classification,
+    };
+  });
+
+  const strengthText =
+    strengths.length > 0
+      ? `Strong alignment in ${strengths.slice(0, 3).join(', ')}.`
+      : 'Basic criteria satisfied.';
+  const gapText =
+    gaps.length > 0
+      ? `Identified gaps in ${gaps.slice(0, 3).join(', ')}.`
+      : 'Meets or exceeds all required skill thresholds.';
+
+  const explanation = `${overallScore}% Match. ${strengthText} ${gapText}`;
+
+  return {
+    overallScore,
+    breakdown,
+    skillBreakdown,
+    skillDetails: skillBreakdown,
+    strengths,
+    gaps,
+    explanation,
+    skillGaps,
+    calculatedAt: new Date().toISOString(),
+    opportunityId,
+    studentId,
+  };
+});
+
+/**
+ * 8. Server-Authoritative Assessment Query
+ * Retrieves published assessments while strictly stripping all answer keys (correctAnswer/correctOptionIndex).
+ * Students can NEVER view answer keys prior to evaluation.
+ */
+export const getPublishedAssessmentsAuthoritative = functions.https.onCall(async (data: any, context: any) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
+  }
+
+  const snap = await db.collection('assessments').where('status', '==', 'PUBLISHED').get();
+  const sanitizedAssessments = snap.docs.map((doc) => {
+    const raw = doc.data() || {};
+    const sanitizedQuestions = (raw.questions || []).map((q: any) => ({
+      id: q.id,
+      question: q.question,
+      options: q.options || [],
+      skillName: q.skillName,
+      points: Math.max(0, Number(q.points) || 1),
+    }));
+
+    return {
+      id: doc.id,
+      title: raw.title,
+      description: raw.description,
+      instructions: raw.instructions || '',
+      category: raw.category || 'General',
+      skills: raw.skills || [],
+      durationMinutes: raw.durationMinutes || 30,
+      status: raw.status,
+      questions: sanitizedQuestions,
+      createdAt: raw.createdAt || new Date().toISOString(),
+      updatedAt: raw.updatedAt || new Date().toISOString(),
+    };
+  });
+
+  return { assessments: sanitizedAssessments };
+});
+
+/**
+ * 9. Server-Authoritative Assessment Submission & Deterministic Scoring
+ * Strictly validates candidate answers against server-side answer keys.
+ * Authoritative studentId derived solely from auth.uid.
+ * Never auto-verifies skills or modifies student isVerified flag.
+ */
+export const submitAssessmentAuthoritative = functions.https.onCall(async (data: any, context: any) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated to submit assessments.');
+  }
+
+  await requireRole(context.auth.uid, 'STUDENT');
+
+  // Authoritatively derive studentId from auth.uid - browser is never trusted!
+  const studentId = context.auth.uid;
+  const { assessmentId, answers } = data || {};
+
+  if (!assessmentId || typeof assessmentId !== 'string') {
+    throw new functions.https.HttpsError('invalid-argument', 'Valid assessmentId is required.');
+  }
+
+  if (!Array.isArray(answers)) {
+    throw new functions.https.HttpsError('invalid-argument', 'Answers array is required.');
+  }
+
+  // 1. Fetch authoritative assessment document
+  const assessmentDoc = await db.collection('assessments').doc(assessmentId).get();
+  if (!assessmentDoc.exists) {
+    throw new functions.https.HttpsError('not-found', `Assessment "${assessmentId}" does not exist.`);
+  }
+
+  const assessment = assessmentDoc.data() || {};
+  if (assessment.status !== 'PUBLISHED') {
+    throw new functions.https.HttpsError(
+      'failed-precondition',
+      'Cannot submit answers for an unpublished, draft, or archived assessment.'
+    );
+  }
+
+  const questions: any[] = assessment.questions || [];
+  if (questions.length === 0) {
+    throw new functions.https.HttpsError('failed-precondition', 'Assessment has no questions configured.');
+  }
+
+  // 2. Fetch student name for audit & display
+  const studentDoc = await db.collection('students').doc(studentId).get();
+  const studentData = studentDoc.exists ? studentDoc.data() || {} : {};
+  const studentName = studentData.fullName || studentData.name || context.auth.token.name || 'Candidate';
+
+  // 3. Count prior attempts for this student on this assessment
+  const priorAttemptsSnap = await db
+    .collection('assessmentResults')
+    .where('studentId', '==', studentId)
+    .where('assessmentId', '==', assessmentId)
+    .get();
+  const attemptNumber = priorAttemptsSnap.size + 1;
+
+  // 4. Map user submissions
+  const answerMap = new Map<string, number>();
+  for (const item of answers) {
+    if (item && typeof item.questionId === 'string') {
+      const optIdx = item.selectedAnswer !== undefined ? item.selectedAnswer : item.selectedOptionIndex;
+      if (typeof optIdx === 'number' && !Number.isNaN(optIdx)) {
+        answerMap.set(item.questionId, optIdx);
+      }
+    }
+  }
+
+  // 5. Deterministic evaluation
+  const skillPointsMap = new Map<string, { skillName: string; earned: number; total: number }>();
+  const questionResults: any[] = [];
+  let totalEarned = 0;
+  let totalPossible = 0;
+  let correctCount = 0;
+  let attemptedCount = 0;
+
+  for (const q of questions) {
+    const pts = Math.max(0, Number(q.points) || 1);
+    totalPossible += pts;
+
+    const skillName = (q.skillName || 'General').trim();
+    if (!skillPointsMap.has(skillName)) {
+      skillPointsMap.set(skillName, { skillName, earned: 0, total: 0 });
+    }
+    skillPointsMap.get(skillName)!.total += pts;
+
+    const authoritativeAnswer = q.correctAnswer !== undefined ? q.correctAnswer : q.correctOptionIndex;
+    const selectedAnswer = answerMap.has(q.id) ? answerMap.get(q.id)! : -1;
+    const isAttempted = selectedAnswer >= 0 && selectedAnswer < (q.options?.length || 0);
+
+    if (isAttempted) {
+      attemptedCount++;
+    }
+
+    const isCorrect = isAttempted && selectedAnswer === authoritativeAnswer;
+    const earned = isCorrect ? pts : 0;
+
+    if (isCorrect) {
+      correctCount++;
+      totalEarned += earned;
+      skillPointsMap.get(skillName)!.earned += earned;
+    }
+
+    questionResults.push({
+      questionId: q.id,
+      skillName,
+      selectedAnswer,
+      isCorrect,
+      pointsEarned: earned,
+      pointsPossible: pts,
+    });
+  }
+
+  // Calculate skill scores
+  const weightMap = new Map<string, number>();
+  if (Array.isArray(assessment.skills)) {
+    for (const sw of assessment.skills) {
+      if (sw && sw.skillName && typeof sw.weight === 'number' && sw.weight > 0) {
+        weightMap.set(sw.skillName.trim().toLowerCase(), sw.weight);
+      }
+    }
+  }
+
+  const skillScores = Array.from(skillPointsMap.values()).map((data) => {
+    const rawScore = data.total > 0 ? (data.earned / data.total) * 100 : 0;
+    const score = Number(Math.min(100, Math.max(0, rawScore)).toFixed(2));
+    const weight = weightMap.get(data.skillName.toLowerCase());
+
+    return {
+      skillName: data.skillName,
+      score,
+      earnedPoints: data.earned,
+      totalPoints: data.total,
+      weight,
+      skillId: data.skillName.toLowerCase().replace(/\s+/g, '-'),
+    };
+  });
+
+  // Calculate weighted or unweighted overall score
+  let overallScore = 0;
+  let totalValidWeight = 0;
+  let weightedScoreSum = 0;
+
+  for (const s of skillScores) {
+    if (s.weight && s.weight > 0) {
+      totalValidWeight += s.weight;
+      weightedScoreSum += s.score * s.weight;
+    }
+  }
+
+  if (totalValidWeight > 0) {
+    overallScore = Number((weightedScoreSum / totalValidWeight).toFixed(2));
+  } else if (totalPossible > 0) {
+    overallScore = Number(((totalEarned / totalPossible) * 100).toFixed(2));
+  }
+
+  overallScore = Math.min(100, Math.max(0, overallScore));
+
+  const resultId = `res_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+  const nowIso = new Date().toISOString();
+
+  const authoritativeResult = {
+    id: resultId,
+    assessmentId,
+    assessmentTitle: assessment.title || 'Skill Assessment',
+    studentId,
+    studentName,
+    overallScore,
+    totalScore: overallScore, // backwards compatibility
+    skillScores,
+    questionResults,
+    attemptNumber,
+    totalQuestions: questions.length,
+    attemptedQuestions: attemptedCount,
+    correctAnswersCount: correctCount,
+    submittedAt: nowIso,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    serverAuthoritative: true,
+  };
+
+  // Authoritative write to assessmentResults/{resultId}
+  // Clients cannot directly write to this collection per security rules!
+  await db.collection('assessmentResults').doc(resultId).set(authoritativeResult);
+
+  // Send student notification
+  await db.collection('notifications').add({
+    userId: studentId,
+    title: 'Assessment Graded',
+    message: `You completed "${assessment.title}". Score: ${overallScore}% (Attempt #${attemptNumber}).`,
+    type: 'ASSESSMENT_RESULT',
+    read: false,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  // Audit log
+  await db.collection('auditLogs').add({
+    action: 'SUBMIT_ASSESSMENT',
+    studentId,
+    assessmentId,
+    resultId,
+    overallScore,
+    attemptNumber,
+    timestamp: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return { success: true, result: authoritativeResult };
+});
+
+/**
+ * 11. Institution Analytics Engine (Server-Authoritative)
+ * Aggregates cohort intelligence server-side without streaming private student PII to browser.
+ * Strictly restricted to users with INSTITUTION role claim.
+ */
+export const getInstitutionAnalytics = functions.https.onCall(async (data: any, context: any) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
+  }
+
+  const token = context.auth.token || {};
+  if (!token.admin) {
+    await requireRole(context.auth.uid, 'INSTITUTION');
+  }
+
+  const institutionId = data?.institutionId || token.institutionId || '';
+
+  // 1. Fetch Students
+  let studentsQuery: FirebaseFirestore.Query = db.collection('students');
+  if (institutionId) {
+    studentsQuery = studentsQuery.where('institutionId', '==', institutionId);
+  }
+  const studentsSnap = await studentsQuery.get();
+  const students = studentsSnap.docs.map((d) => d.data());
+
+  // 2. Fetch Published Opportunities Only (Strictly exclude DRAFT, CLOSED, ARCHIVED)
+  const oppsSnap = await db.collection('opportunities').where('status', '==', 'PUBLISHED').get();
+  const publishedOpps = oppsSnap.docs.map((d) => d.data());
+
+  // 3. Fetch Applications
+  const appsSnap = await db.collection('applications').get();
+  const applications = appsSnap.docs.map((d) => d.data());
+
+  // 4. Fetch Certifications
+  const certsSnap = await db.collection('certifications').get();
+  const certifications = certsSnap.docs.map((d) => d.data());
+
+  // Overview metrics
+  const totalStudents = students.length;
+  const studentsWithCompletedProfiles = students.filter((s: any) => (s.profileCompletion || 0) >= 80).length;
+  const studentsWithAssessedSkills = students.filter((s: any) =>
+    (s.skills || []).some((sk: any) => sk.verified || sk.score > 0)
+  ).length;
+  const totalPublishedOpportunities = publishedOpps.length;
+  const internshipOpportunities = publishedOpps.filter((o: any) => o.type === 'INTERNSHIP').length;
+  const totalApplications = applications.length;
+  const selectedCandidates = applications.filter((a: any) => a.status === 'SELECTED').length;
+  const verifiedCertifications = certifications.filter((c: any) => c.status === 'VERIFIED').length;
+
+  const overview = {
+    totalStudents,
+    studentsWithCompletedProfiles,
+    studentsWithAssessedSkills,
+    totalPublishedOpportunities,
+    internshipOpportunities,
+    totalApplications,
+    selectedCandidates,
+    verifiedCertifications,
+  };
+
+  // Skill distribution
+  const skillAggregates = new Map<string, { displayName: string; scores: number[]; verifiedCount: number; studentCount: number }>();
+  students.forEach((student: any) => {
+    const studentHandled = new Set<string>();
+    (student.skills || []).forEach((sk: any) => {
+      const norm = (sk.name || '').trim().toLowerCase();
+      if (!norm) return;
+      if (!skillAggregates.has(norm)) {
+        skillAggregates.set(norm, {
+          displayName: sk.name.trim(),
+          scores: [],
+          verifiedCount: 0,
+          studentCount: 0,
+        });
+      }
+      const entry = skillAggregates.get(norm)!;
+      if (!studentHandled.has(norm)) {
+        studentHandled.add(norm);
+        entry.studentCount += 1;
+        entry.scores.push(sk.score || 0);
+        if (sk.verified) entry.verifiedCount += 1;
+      }
+    });
+  });
+
+  const skills = Array.from(skillAggregates.values()).map((v) => ({
+    skill: v.displayName,
+    studentCount: v.studentCount,
+    averageScore: v.scores.length > 0 ? Math.round(v.scores.reduce((a, b) => a + b, 0) / v.scores.length) : 0,
+    verifiedCount: v.verifiedCount,
+  })).sort((a, b) => b.studentCount - a.studentCount);
+
+  // Skill gaps from published opportunities
+  const reqSkillsMap = new Map<string, { displayName: string; requiredScores: number[]; oppCount: number }>();
+  publishedOpps.forEach((opp: any) => {
+    (opp.requiredSkills || []).forEach((req: any) => {
+      const norm = (req.name || '').trim().toLowerCase();
+      if (!norm) return;
+      if (!reqSkillsMap.has(norm)) {
+        reqSkillsMap.set(norm, {
+          displayName: req.name.trim(),
+          requiredScores: [],
+          oppCount: 0,
+        });
+      }
+      const entry = reqSkillsMap.get(norm)!;
+      entry.requiredScores.push(req.score || 70);
+      entry.oppCount += 1;
+    });
+  });
+
+  const skillGaps = Array.from(reqSkillsMap.entries()).map(([norm, entry]) => {
+    const requiredLevel = Math.round(entry.requiredScores.reduce((a, b) => a + b, 0) / entry.requiredScores.length);
+    let totalScore = 0;
+    let studentsWithGap = 0;
+    let totalGap = 0;
+    const gapDistribution = { strong: 0, needsImprovement: 0, majorGap: 0 };
+
+    students.forEach((st: any) => {
+      const matchedSkill = (st.skills || []).find((s: any) => (s.name || '').trim().toLowerCase() === norm);
+      const studentScore = matchedSkill?.score || 0;
+      const gap = Math.max(requiredLevel - studentScore, 0);
+      totalScore += studentScore;
+      totalGap += gap;
+      if (gap > 0) studentsWithGap += 1;
+      if (gap <= 0) gapDistribution.strong += 1;
+      else if (gap <= 15) gapDistribution.needsImprovement += 1;
+      else gapDistribution.majorGap += 1;
+    });
+
+    const studentCount = students.length || 1;
+    return {
+      skillName: entry.displayName,
+      requiredLevel,
+      averageStudentLevel: Math.round(totalScore / studentCount),
+      averageGap: Math.round(totalGap / studentCount),
+      studentsWithGap,
+      gapDistribution,
+      opportunityCount: entry.oppCount,
+    };
+  }).sort((a, b) => b.opportunityCount - a.opportunityCount);
+
+  // Industry Demand
+  const demandMap = new Map<string, { displayName: string; count: number; scores: number[] }>();
+  const typeCounts: Record<string, number> = {};
+  const modeCounts: Record<string, number> = {};
+
+  publishedOpps.forEach((opp: any) => {
+    typeCounts[opp.type] = (typeCounts[opp.type] || 0) + 1;
+    const mode = opp.workplaceType || 'HYBRID';
+    modeCounts[mode] = (modeCounts[mode] || 0) + 1;
+
+    (opp.requiredSkills || []).forEach((req: any) => {
+      const norm = (req.name || '').trim().toLowerCase();
+      if (!norm) return;
+      if (!demandMap.has(norm)) {
+        demandMap.set(norm, { displayName: req.name.trim(), count: 0, scores: [] });
+      }
+      const entry = demandMap.get(norm)!;
+      entry.count += 1;
+      entry.scores.push(req.score || 70);
+    });
+  });
+
+  const industryDemand = {
+    skills: Array.from(demandMap.values()).map((v) => ({
+      skillName: v.displayName,
+      opportunityCount: v.count,
+      averageRequiredScore: Math.round(v.scores.reduce((a, b) => a + b, 0) / (v.scores.length || 1)),
+    })).sort((a, b) => b.opportunityCount - a.opportunityCount),
+    opportunityTypes: Object.entries(typeCounts).map(([type, count]) => ({ type: type as any, count })),
+    workModes: Object.entries(modeCounts).map(([workMode, count]) => ({ workMode: workMode as any, count })),
+  };
+
+  // Supply vs Demand
+  const supplyMap = new Map<string, number>();
+  skills.forEach((s) => supplyMap.set(s.skill.toLowerCase(), s.studentCount));
+
+  const allSkillKeys = new Set([...supplyMap.keys(), ...demandMap.keys()]);
+  const supplyVsDemand = Array.from(allSkillKeys).map((k) => {
+    const supply = supplyMap.get(k) || 0;
+    const demand = demandMap.get(k)?.count || 0;
+    let status: 'SURPLUS' | 'BALANCED' | 'DEFICIT' | 'UNADDRESSED' = 'BALANCED';
+    if (demand > 0 && supply === 0) status = 'UNADDRESSED';
+    else if (demand > supply) status = 'DEFICIT';
+    else if (supply > demand * 2) status = 'SURPLUS';
+    return {
+      skill: demandMap.get(k)?.displayName || k.toUpperCase(),
+      studentSupplyCount: supply,
+      industryDemandCount: demand,
+      status,
+    };
+  }).sort((a, b) => b.industryDemandCount - a.industryDemandCount);
+
+  // Internships
+  const internships = publishedOpps.filter((o: any) => o.type === 'INTERNSHIP');
+  const internshipIds = new Set(internships.map((i: any) => i.id));
+  const internshipApps = applications.filter((a: any) => internshipIds.has(a.opportunityId) || a.opportunityType === 'INTERNSHIP');
+  const appStatusCounts: Record<string, number> = {
+    APPLIED: 0,
+    UNDER_REVIEW: 0,
+    SHORTLISTED: 0,
+    INTERVIEW: 0,
+    SELECTED: 0,
+    REJECTED: 0,
+    WITHDRAWN: 0,
+  };
+  internshipApps.forEach((a: any) => {
+    if (appStatusCounts[a.status] !== undefined) appStatusCounts[a.status] += 1;
+  });
+
+  const locCounts: Record<string, number> = {};
+  internships.forEach((i: any) => {
+    const loc = (i.location || 'Remote').trim();
+    locCounts[loc] = (locCounts[loc] || 0) + 1;
+  });
+
+  const internshipAnalytics = {
+    publishedInternships: internships.length,
+    totalInternshipApplications: internshipApps.length,
+    applicationsByStatus: appStatusCounts,
+    internshipsByLocation: Object.entries(locCounts).map(([location, count]) => ({ location, count })),
+    internshipsByWorkMode: industryDemand.workModes,
+  };
+
+  // Applications pipeline
+  const pipeCounts: Record<string, number> = {
+    APPLIED: 0,
+    UNDER_REVIEW: 0,
+    SHORTLISTED: 0,
+    INTERVIEW: 0,
+    SELECTED: 0,
+    REJECTED: 0,
+    WITHDRAWN: 0,
+  };
+  const appTypes: Record<string, number> = {};
+  applications.forEach((a: any) => {
+    if (pipeCounts[a.status] !== undefined) pipeCounts[a.status] += 1;
+    const t = a.opportunityType || 'INTERNSHIP';
+    appTypes[t] = (appTypes[t] || 0) + 1;
+  });
+
+  const applicationsPipeline = {
+    totalApplications: applications.length,
+    statusDistribution: pipeCounts,
+    applicationsByOpportunityType: Object.entries(appTypes).map(([type, count]) => ({ type, count })),
+  };
+
+  // Recruitment
+  const selectedApps = applications.filter((a: any) => a.status === 'SELECTED');
+  const totalApps = applications.length;
+  const selTypes: Record<string, number> = {};
+  selectedApps.forEach((a: any) => {
+    const t = a.opportunityType || 'INTERNSHIP';
+    selTypes[t] = (selTypes[t] || 0) + 1;
+  });
+
+  const recruitment = {
+    selectedCandidates: selectedApps.length,
+    totalApplications: totalApps,
+    selectionRate: totalApps > 0 ? Number(((selectedApps.length / totalApps) * 100).toFixed(1)) : 0,
+    selectionDistributionByOpportunityType: Object.entries(selTypes).map(([type, count]) => ({ type, count })),
+  };
+
+  // Certifications
+  let verifiedCerts = 0;
+  let pendingCerts = 0;
+  let rejectedCerts = 0;
+  let expiredCerts = 0;
+  let selfDeclaredCerts = 0;
+
+  certifications.forEach((c: any) => {
+    if (c.status === 'VERIFIED') verifiedCerts += 1;
+    else if (c.status === 'PENDING_VERIFICATION') pendingCerts += 1;
+    else if (c.status === 'REJECTED') rejectedCerts += 1;
+    else if (c.status === 'EXPIRED') expiredCerts += 1;
+    else if (c.status === 'SELF_DECLARED') selfDeclaredCerts += 1;
+  });
+
+  const certificationAnalytics = {
+    totalCertifications: certifications.length,
+    verifiedCertifications: verifiedCerts,
+    pendingVerification: pendingCerts,
+    rejected: rejectedCerts,
+    expired: expiredCerts,
+    selfDeclared: selfDeclaredCerts,
+  };
+
+  return {
+    success: true,
+    data: {
+      institutionId,
+      institutionName: 'Accredited Institution',
+      generatedAt: new Date().toISOString(),
+      overview,
+      skills,
+      skillGaps,
+      industryDemand,
+      supplyVsDemand,
+      internships: internshipAnalytics,
+      applications: applicationsPipeline,
+      recruitment,
+      certifications: certificationAnalytics,
+      learningNotice:
+        'Learning analytics will become available when learning resources and progress tracking are implemented.',
+    },
+  };
+});
+
+// ---------------------------------------------------------------------------
+// Phase 21: Secure Real-Time Collaboration & Messaging
+// ---------------------------------------------------------------------------
+export {
+  startConversation,
+  sendMessage,
+  markConversationRead,
+  listConversations,
+  getMessages,
+  reportMessage,
+} from './conversationFunctions';
+export { searchOpportunities, searchSkills, searchMentors } from './searchFunctions';
