@@ -1,0 +1,7 @@
+test_name,load_level,virtual_users,duration_sec,total_requests,requests_per_sec,avg_response_time_ms,median_response_time_ms,p90_ms,p95_ms,p99_ms,max_response_time_ms,error_rate_pct,successful_requests,failed_requests,status
+automated_progressive_loop,stage_1,10,41,131,3.2,21,15,41,57,0,100,0.00%,131,0,PASSED
+automated_progressive_loop,stage_2,25,41,341,8.3,23,15,53,84,0,169,0.00%,341,0,PASSED
+automated_progressive_loop,stage_3,50,45,741,16.5,44,20,114,180,0,409,0.00%,741,0,PASSED
+automated_progressive_loop,stage_4,100,47,1502,32.0,68,24,201,316,0,585,0.00%,1502,0,PASSED
+automated_progressive_loop,stage_5,250,45,3745,83.2,149,14,514,828,0,1750,0.00%,3745,0,PASSED
+automated_progressive_loop,stage_6,500,46,7394,160.7,111,14,353,860,0,1343,2.65%,7198,196,FAILED_ERROR_RATE

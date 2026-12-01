@@ -1,8 +1,24 @@
-node_modules/
-build/
-dist/
-coverage/
-.DS_Store
-*.log
+.vercel
 .env*
+node_modules
+*service-account*.json
+*adminsdk*.json
+
+# Build output and local tooling
+dist/
+.firebase/
+.netlify/
+.vitest/
+
+# Local credentials and account data
+accounts.json
+firebase-service-account-key.json
+
+# Local logs and generated reports
+*.log
+npm-audit-report.json
+
+# Local environment files
+.env
+.env.*
 !.env.example

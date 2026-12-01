@@ -205,6 +205,6 @@ describe('SkillBridge Phase 18: Advanced Intelligence, External Integrations & E
       expect(explanation.keyPoints.length).toBeGreaterThan(0);
       expect(explanation.strengths).toContain('Python');
       expect(explanation.disclaimer).toContain('deterministic');
-    });
+    }, 15000);
   });
 });

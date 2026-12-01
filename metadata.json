@@ -1,6 +1,6 @@
 {
   "name": "SkillBridge",
-  "description": "Academia–Industry Skill Intelligence and Workforce Readiness Ecosystem inspired by SIH 2026.",
+  "description": "SkillBridge connects students, educational institutions, and employers through verified skills and career opportunities.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

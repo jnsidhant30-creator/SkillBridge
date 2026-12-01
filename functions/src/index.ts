@@ -1,5 +1,8 @@
 import * as functions from 'firebase-functions';
 import * as admin from 'firebase-admin';
+import { FieldValue } from 'firebase-admin/firestore';
+
+export * from './aiFunctions';
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -8,7 +11,7 @@ if (!admin.apps.length) {
 const db = admin.firestore();
 const auth = admin.auth();
 
-export type ValidRole = 'STUDENT' | 'INDUSTRY' | 'INSTITUTION';
+export type ValidRole = 'STUDENT' | 'INDUSTRY' | 'INSTITUTION' | 'ADMIN';
 
 export async function getAuthoritativeRole(uid: string) {
   const doc = await db.collection('users').doc(uid).get();
@@ -26,11 +29,33 @@ export async function requireRole(uid: string, requiredRole: ValidRole | ValidRo
   return userData;
 }
 
+export const AUTHORIZED_ADMIN_UID = 'vSqv8j3sima1LUvFSsaphAiwdKe2';
+
+export async function checkIsAdmin(context: any): Promise<boolean> {
+  if (!context.auth || context.auth.uid !== AUTHORIZED_ADMIN_UID) return false;
+  const token = context.auth.token || {};
+  return Boolean(
+    token.admin === true ||
+    token.platformAdmin === true ||
+    token.role === 'ADMIN'
+  );
+}
+
+export async function requireAdmin(context: any) {
+  const isAdmin = await checkIsAdmin(context);
+  if (!isAdmin) {
+    throw new functions.https.HttpsError(
+      'permission-denied',
+      'Administrative authorization required: Caller does not match the authorized platform administrator UID.'
+    );
+  }
+}
+
 /**
  * 1. Trusted Role Assignment (Custom Claims)
  * Assigns Custom Claims to Firebase Authentication user.
  * Guarantees role enforcement at security rule layer:
- * request.auth.token.role in ['STUDENT', 'INDUSTRY', 'INSTITUTION']
+ * request.auth.token.role in ['STUDENT', 'INDUSTRY', 'INSTITUTION', 'ADMIN']
  */
 export const setUserRoleClaim = functions.https.onCall(async (data: any, context: any) => {
   if (!context.auth) {
@@ -38,7 +63,7 @@ export const setUserRoleClaim = functions.https.onCall(async (data: any, context
   }
 
   const { targetUid, role } = data;
-  const validRoles: ValidRole[] = ['STUDENT', 'INDUSTRY', 'INSTITUTION'];
+  const validRoles: ValidRole[] = ['STUDENT', 'INDUSTRY', 'INSTITUTION', 'ADMIN'];
 
   if (!targetUid || !validRoles.includes(role)) {
     throw new functions.https.HttpsError('invalid-argument', 'A valid targetUid and role are required.');
@@ -52,11 +77,22 @@ export const setUserRoleClaim = functions.https.onCall(async (data: any, context
     return { success: true, role: 'STUDENT' };
   }
 
-  if (callerClaims.role !== 'INSTITUTION' && !callerClaims.admin) {
-    throw new functions.https.HttpsError('permission-denied', 'Only institutional authorities can grant institutional or enterprise claims.');
+  const isCallerAdmin = await checkIsAdmin(context);
+  if (callerClaims.role !== 'INSTITUTION' && !isCallerAdmin) {
+    throw new functions.https.HttpsError('permission-denied', 'Only institutional or platform authorities can grant elevated claims.');
   }
 
-  await auth.setCustomUserClaims(targetUid, { role });
+  if (role === 'ADMIN') {
+    if (!isCallerAdmin || targetUid !== AUTHORIZED_ADMIN_UID) {
+      throw new functions.https.HttpsError(
+        'permission-denied',
+        'Only the explicitly authorized UID can be granted platform-admin privileges.'
+      );
+    }
+    await auth.setCustomUserClaims(targetUid, { role: 'ADMIN', admin: true, platformAdmin: true });
+  } else {
+    await auth.setCustomUserClaims(targetUid, { role });
+  }
 
   // Record audit log
   await db.collection('auditLogs').add({
@@ -64,10 +100,106 @@ export const setUserRoleClaim = functions.https.onCall(async (data: any, context
     targetUid,
     role,
     performedBy: context.auth.uid,
-    timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    timestamp: FieldValue.serverTimestamp(),
   });
 
   return { success: true, role };
+});
+
+/**
+ * 1.1 Admin Account Status Management
+ */
+export const adminSetUserAccountStatus = functions.https.onCall(async (data: any, context: any) => {
+  await requireAdmin(context);
+  const { targetUid, status, reason } = data;
+  if (!targetUid || !['ACTIVE', 'SUSPENDED', 'DEACTIVATED'].includes(status)) {
+    throw new functions.https.HttpsError('invalid-argument', 'Valid targetUid and status (ACTIVE/SUSPENDED/DEACTIVATED) are required.');
+  }
+
+  const userRef = db.collection('users').doc(targetUid);
+  const userDoc = await userRef.get();
+  if (!userDoc.exists) {
+    throw new functions.https.HttpsError('not-found', 'Target user does not exist.');
+  }
+
+  const previousStatus = userDoc.data()?.status || 'UNKNOWN';
+
+  await userRef.update({
+    status,
+    approvalStatus: status === 'ACTIVE' ? 'APPROVED' : status,
+    updatedAt: FieldValue.serverTimestamp(),
+    statusChangeReason: reason || null,
+  });
+
+  // Sync Firebase Auth disabled state
+  try {
+    await auth.updateUser(targetUid, {
+      disabled: status === 'SUSPENDED',
+    });
+  } catch (authErr) {
+    console.warn('[Admin] Failed to update auth disabled state for user:', targetUid, authErr);
+  }
+
+  await db.collection('auditLogs').add({
+    action: 'USER_STATUS_CHANGE',
+    targetUid,
+    previousStatus,
+    newStatus: status,
+    reason: reason || null,
+    performedBy: context.auth.uid,
+    timestamp: FieldValue.serverTimestamp(),
+  });
+
+  return { success: true, status };
+});
+
+/**
+ * 1.2 Admin Approve Organization Account (Institution or Industry)
+ */
+export const adminApproveOrganizationAccount = functions.https.onCall(async (data: any, context: any) => {
+  await requireAdmin(context);
+  const { targetUid, role, organizationRecordId, decision, reason } = data;
+  if (!targetUid || !['INSTITUTION', 'INDUSTRY'].includes(role) || !['APPROVED', 'REJECTED'].includes(decision)) {
+    throw new functions.https.HttpsError('invalid-argument', 'Invalid parameters for organization approval.');
+  }
+
+  const userRef = db.collection('users').doc(targetUid);
+  await userRef.update({
+    approvalStatus: decision,
+    status: decision === 'APPROVED' ? 'ACTIVE' : 'REJECTED',
+    organizationRecordId: organizationRecordId || null,
+    reviewedBy: context.auth.uid,
+    reviewedAt: FieldValue.serverTimestamp(),
+    rejectionReason: decision === 'REJECTED' ? reason || 'Application rejected by platform administrator.' : null,
+  });
+
+  const profileCol = role === 'INSTITUTION' ? 'institutions' : 'industries';
+  const profileRef = db.collection(profileCol).doc(targetUid);
+  await profileRef.set({
+    status: decision === 'APPROVED' ? 'APPROVED' : 'REJECTED',
+    verified: decision === 'APPROVED',
+    reviewedBy: context.auth.uid,
+    reviewedAt: FieldValue.serverTimestamp(),
+  }, { merge: true });
+
+  if (decision === 'APPROVED') {
+    const claimsPayload: any = { role };
+    if (role === 'INSTITUTION') claimsPayload.institutionId = organizationRecordId || targetUid;
+    if (role === 'INDUSTRY') claimsPayload.industryId = organizationRecordId || targetUid;
+    await auth.setCustomUserClaims(targetUid, claimsPayload);
+  }
+
+  await db.collection('auditLogs').add({
+    action: `ORG_${decision}`,
+    targetUid,
+    role,
+    organizationRecordId: organizationRecordId || targetUid,
+    reason: reason || null,
+    performedBy: context.auth.uid,
+    timestamp: FieldValue.serverTimestamp(),
+  });
+
+  return { success: true, decision };
 });
 
 /**
@@ -268,8 +400,8 @@ export const publishPublicPassport = functions.https.onCall(async (data: any, co
     learningEvidence,
     readinessScore: raw.readinessScore || 0,
     ledgerHash,
-    publishedAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    publishedAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
   };
 
   await db.collection('publicPassports').doc(studentUid).set(sanitizedPassport, { merge: true });
@@ -307,7 +439,7 @@ export const verifyStudentCredential = functions.https.onCall(async (data: any, 
     await certRef.set({
       status: 'VERIFIED',
       verifiedByInstitutionId: context.auth.uid,
-      verifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+      verifiedAt: FieldValue.serverTimestamp(),
       verificationNotes: verificationNotes || 'Verified by Institution Coordinator',
     }, { merge: true });
   }
@@ -322,7 +454,7 @@ export const verifyStudentCredential = functions.https.onCall(async (data: any, 
 
     await studentRef.update({
       skills: updatedSkills,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
     });
   }
 
@@ -333,7 +465,7 @@ export const verifyStudentCredential = functions.https.onCall(async (data: any, 
     certificationId: certificationId || null,
     skillId: skillId || null,
     verifiedBy: context.auth.uid,
-    timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    timestamp: FieldValue.serverTimestamp(),
   });
 
   return { success: true };
@@ -355,10 +487,22 @@ export const createApplicationAuthoritative = functions.https.onCall(async (data
 
   // Authoritative studentId derived strictly from auth.uid
   const studentId = context.auth.uid;
-  const { opportunityId, coverLetter, resumeUrl } = data || {};
+  const { opportunityId, coverLetter, resumeUrl, projectUrl } = data || {};
 
   if (!opportunityId || typeof opportunityId !== 'string') {
     throw new functions.https.HttpsError('invalid-argument', 'opportunityId is required.');
+  }
+
+  let projectLink: string | undefined;
+  if (projectUrl != null && projectUrl !== '') {
+    try {
+      if (typeof projectUrl !== 'string' || projectUrl.length > 2048) throw new Error();
+      const link = new URL(projectUrl);
+      if (!['http:', 'https:'].includes(link.protocol) || link.username || link.password) throw new Error();
+      projectLink = link.href;
+    } catch {
+      throw new functions.https.HttpsError('invalid-argument', 'Enter a valid http or https project link.');
+    }
   }
 
   // Deterministic application document ID to guarantee race-condition safe duplicate prevention
@@ -436,6 +580,8 @@ export const createApplicationAuthoritative = functions.https.onCall(async (data
 
     // 6. Build canonical application record with strictly LOCKED initial status: 'APPLIED'
     const nowIso = new Date().toISOString();
+    const match = scoreOpportunity(studentData, oppData, studentId, opportunityId);
+    const resume = typeof resumeUrl === 'string' ? resumeUrl.trim() : studentData.resumeUrl;
     createdAppRecord = {
       id: deterministicAppId,
       opportunityId,
@@ -444,8 +590,12 @@ export const createApplicationAuthoritative = functions.https.onCall(async (data
       status: 'APPLIED', // Locked initial status: client cannot supply any other status
       appliedAt: nowIso,
       updatedAt: nowIso,
-      coverLetter: typeof coverLetter === 'string' ? coverLetter.trim().slice(0, 5000) : undefined,
-      resumeUrl: typeof resumeUrl === 'string' ? resumeUrl.trim() : (studentData.resumeUrl || undefined),
+      ...(typeof coverLetter === 'string' && coverLetter.trim() && { coverLetter: coverLetter.trim().slice(0, 5000) }),
+      ...(resume && { resumeUrl: resume }),
+      ...(projectLink && { projectUrl: projectLink }),
+      matchScore: match.overallScore, matchBreakdown: match.breakdown, skillMatchItems: match.skillBreakdown,
+      strengths: match.strengths, gaps: match.gaps,
+      statusHistory: [{ status: 'APPLIED', changedAt: nowIso, changedBy: studentId }],
       // Server-derived convenience snapshots
       opportunityTitle: oppData.title || '',
       companyName: oppData.companyName || '',
@@ -461,7 +611,7 @@ export const createApplicationAuthoritative = functions.https.onCall(async (data
     // 7. Write application and increment applied count atomically
     transaction.set(appRef, createdAppRecord);
     transaction.update(oppRef, {
-      appliedCount: admin.firestore.FieldValue.increment(1),
+      appliedCount: FieldValue.increment(1),
       updatedAt: nowIso,
     });
   });
@@ -475,7 +625,7 @@ export const createApplicationAuthoritative = functions.https.onCall(async (data
         message: `A candidate has submitted an application for ${createdAppRecord.opportunityTitle || 'your opportunity'}.`,
         type: 'APPLICATION',
         read: false,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        createdAt: FieldValue.serverTimestamp(),
       });
     } catch (notifErr) {
       console.warn('[createApplicationAuthoritative] Notification dispatch notice:', notifErr);
@@ -537,7 +687,7 @@ export const withdrawApplicationAuthoritative = functions.https.onCall(async (da
       studentId: callerUid,
       previousStatus: 'APPLIED',
       newStatus: 'WITHDRAWN',
-      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+      timestamp: FieldValue.serverTimestamp(),
     });
 
     return { success: true, applicationId, status: 'WITHDRAWN' };
@@ -570,110 +720,108 @@ export const updateApplicationStatusAuthoritative = functions.https.onCall(async
   }
 
   const appRef = db.collection('applications').doc(applicationId);
-  const appSnap = await appRef.get();
+  await db.runTransaction(async (transaction: any) => {
+    const appSnap = await transaction.get(appRef);
 
-  if (!appSnap.exists) {
-    throw new functions.https.HttpsError('not-found', 'Application does not exist.');
-  }
+    if (!appSnap.exists) {
+      throw new functions.https.HttpsError('not-found', 'Application does not exist.');
+    }
 
-  const appData = appSnap.data() || {};
-  const currentStatus = appData.status || 'APPLIED';
+    const appData = appSnap.data() || {};
+    const currentStatus = appData.status || 'APPLIED';
 
-  // 2. Industry opportunity ownership verification:
-  // Check application.industryId == callerUid OR verify via opportunity.industryId == callerUid
-  let isOwner = appData.industryId === callerUid;
-  if (!isOwner && appData.opportunityId) {
-    const oppSnap = await db.collection('opportunities').doc(appData.opportunityId).get();
-    if (oppSnap.exists) {
-      const oppData = oppSnap.data() || {};
-      if (oppData.industryId === callerUid) {
-        isOwner = true;
+    // 2. Industry opportunity ownership verification:
+    // Check application.industryId == callerUid OR verify via opportunity.industryId == callerUid
+    let isOwner = appData.industryId === callerUid;
+    if (!isOwner && appData.opportunityId) {
+      const oppSnap = await transaction.get(db.collection('opportunities').doc(appData.opportunityId));
+      if (oppSnap.exists) {
+        const oppData = oppSnap.data() || {};
+        if (oppData.industryId === callerUid) {
+          isOwner = true;
+        }
       }
     }
-  }
 
-  if (!isOwner) {
-    throw new functions.https.HttpsError(
-      'permission-denied',
-      'Access denied: You can only update applications for your own enterprise opportunities.'
-    );
-  }
-
-  // 3. Status transition validity checks
-  // Industry cannot withdraw applications
-  if (targetStatus === 'WITHDRAWN') {
-    throw new functions.https.HttpsError(
-      'permission-denied',
-      'Industry recruiters cannot withdraw applications. Application withdrawal is student-controlled.'
-    );
-  }
-
-  // Terminal state check
-  if (currentStatus === 'SELECTED' || currentStatus === 'REJECTED' || currentStatus === 'WITHDRAWN') {
-    throw new functions.https.HttpsError(
-      'failed-precondition',
-      `Application is in terminal state "${currentStatus}". No further status transitions are permitted.`
-    );
-  }
-
-  const VALID_INDUSTRY_TRANSITIONS: Record<string, string[]> = {
-    APPLIED: ['UNDER_REVIEW', 'REJECTED'],
-    UNDER_REVIEW: ['SHORTLISTED', 'REJECTED'],
-    SHORTLISTED: ['INTERVIEW', 'REJECTED'],
-    INTERVIEW: ['SELECTED', 'REJECTED', 'SHORTLISTED'],
-  };
-
-  const allowedNext = VALID_INDUSTRY_TRANSITIONS[currentStatus] || [];
-  if (!allowedNext.includes(targetStatus)) {
-    throw new functions.https.HttpsError(
-      'failed-precondition',
-      `Illegal recruitment status transition from ${currentStatus} to ${targetStatus}. Allowed transitions: ${allowedNext.join(', ') || 'None'}.`
-    );
-  }
-
-  const nowIso = new Date().toISOString();
-  const historyEntry = {
-    status: targetStatus,
-    changedAt: nowIso,
-    changedBy: callerUid,
-    notes: feedbackNotes || `Recruitment status advanced to ${targetStatus}`,
-  };
-  const updatedHistory = [...(appData.statusHistory || []), historyEntry];
-
-  await appRef.update({
-    status: targetStatus,
-    statusHistory: updatedHistory,
-    feedbackNotes: feedbackNotes || appData.feedbackNotes || '',
-    updatedAt: nowIso,
-  });
-
-  // Notify student
-  if (appData.studentId) {
-    try {
-      await db.collection('notifications').add({
-        userId: appData.studentId,
-        title: 'Application Status Update',
-        message: `Your application for "${appData.opportunityTitle || 'Opportunity'}" has been updated to: ${targetStatus}.`,
-        type: 'APPLICATION_STATUS',
-        read: false,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-    } catch (notifErr) {
-      console.warn('[updateApplicationStatusAuthoritative] Notification dispatch notice:', notifErr);
+    if (!isOwner) {
+      throw new functions.https.HttpsError(
+        'permission-denied',
+        'Access denied: You can only update applications for your own enterprise opportunities.'
+      );
     }
-  }
 
-  // Audit log
-  await db.collection('auditLogs').add({
-    action: 'UPDATE_APPLICATION_STATUS',
-    applicationId,
-    opportunityId: appData.opportunityId,
-    studentId: appData.studentId,
-    industryId: callerUid,
-    previousStatus: currentStatus,
-    newStatus: targetStatus,
-    updatedBy: callerUid,
-    timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    // 3. Status transition validity checks
+    // Industry cannot withdraw applications
+    if (targetStatus === 'WITHDRAWN') {
+      throw new functions.https.HttpsError(
+        'permission-denied',
+        'Industry recruiters cannot withdraw applications. Application withdrawal is student-controlled.'
+      );
+    }
+
+    // Terminal state check
+    if (currentStatus === 'SELECTED' || currentStatus === 'REJECTED' || currentStatus === 'WITHDRAWN') {
+      throw new functions.https.HttpsError(
+        'failed-precondition',
+        `Application is in terminal state "${currentStatus}". No further status transitions are permitted.`
+      );
+    }
+
+    const VALID_INDUSTRY_TRANSITIONS: Record<string, string[]> = {
+      APPLIED: ['UNDER_REVIEW', 'REJECTED'],
+      UNDER_REVIEW: ['SHORTLISTED', 'REJECTED'],
+      SHORTLISTED: ['INTERVIEW', 'REJECTED'],
+      INTERVIEW: ['SELECTED', 'REJECTED', 'SHORTLISTED'],
+    };
+
+    const allowedNext = VALID_INDUSTRY_TRANSITIONS[currentStatus] || [];
+    if (!allowedNext.includes(targetStatus)) {
+      throw new functions.https.HttpsError(
+        'failed-precondition',
+        `Illegal recruitment status transition from ${currentStatus} to ${targetStatus}. Allowed transitions: ${allowedNext.join(', ') || 'None'}.`
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const historyEntry = {
+      status: targetStatus,
+      changedAt: nowIso,
+      changedBy: callerUid,
+      notes: feedbackNotes || `Recruitment status advanced to ${targetStatus}`,
+    };
+    const updatedHistory = [...(appData.statusHistory || []), historyEntry];
+
+    transaction.update(appRef, {
+      status: targetStatus,
+      statusHistory: updatedHistory,
+      feedbackNotes: feedbackNotes || appData.feedbackNotes || '',
+      updatedAt: nowIso,
+    });
+
+    // Notify student
+    if (appData.studentId) {
+      transaction.set(db.collection('notifications').doc(), {
+          userId: appData.studentId,
+          title: 'Application Status Update',
+          message: `Your application for "${appData.opportunityTitle || 'Opportunity'}" has been updated to: ${targetStatus}.`,
+          type: 'APPLICATION_STATUS',
+          read: false,
+          createdAt: FieldValue.serverTimestamp(),
+      });
+    }
+
+    // Audit log
+    transaction.set(db.collection('auditLogs').doc(), {
+      action: 'UPDATE_APPLICATION_STATUS',
+      applicationId,
+      opportunityId: appData.opportunityId,
+      studentId: appData.studentId,
+      industryId: callerUid,
+      previousStatus: currentStatus,
+      newStatus: targetStatus,
+      updatedBy: callerUid,
+      timestamp: FieldValue.serverTimestamp(),
+    });
   });
 
   return { success: true, status: targetStatus, applicationId };
@@ -702,7 +850,7 @@ export const scheduleInterviewAuthoritative = functions.https.onCall(async (data
     scheduledAt,
     meetingLink: meetingLink || '',
     status: 'SCHEDULED',
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
 
   // Notify student
@@ -712,7 +860,7 @@ export const scheduleInterviewAuthoritative = functions.https.onCall(async (data
     message: `An interview for ${round || 'Technical Interview'} has been scheduled on ${scheduledAt}.`,
     type: 'INTERVIEW',
     read: false,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
 
   return { success: true, interviewId };
@@ -775,6 +923,10 @@ export const calculateAuthoritativeOpportunityMatch = functions.https.onCall(asy
     );
   }
 
+  return scoreOpportunity(student, opportunity, studentId, opportunityId);
+});
+
+function scoreOpportunity(student: any, opportunity: any, studentId: string, opportunityId: string) {
   // Helper: Normalize strings
   const normalize = (str: string): string => (str || '').trim().toLowerCase();
 
@@ -1068,7 +1220,7 @@ export const calculateAuthoritativeOpportunityMatch = functions.https.onCall(asy
     opportunityId,
     studentId,
   };
-});
+}
 
 /**
  * 8. Server-Authoritative Assessment Query
@@ -1301,7 +1453,7 @@ export const submitAssessmentAuthoritative = functions.https.onCall(async (data:
     message: `You completed "${assessment.title}". Score: ${overallScore}% (Attempt #${attemptNumber}).`,
     type: 'ASSESSMENT_RESULT',
     read: false,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
 
   // Audit log
@@ -1312,7 +1464,7 @@ export const submitAssessmentAuthoritative = functions.https.onCall(async (data:
     resultId,
     overallScore,
     attemptNumber,
-    timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    timestamp: FieldValue.serverTimestamp(),
   });
 
   return { success: true, result: authoritativeResult };
@@ -1639,3 +1791,13 @@ export {
   reportMessage,
 } from './conversationFunctions';
 export { searchOpportunities, searchSkills, searchMentors } from './searchFunctions';
+export {
+  syncInstitutionDirectoryOnWrite,
+  syncIndustryDirectoryOnWrite,
+} from './directoryProjection';
+
+// ---------------------------------------------------------------------------
+// Gamification Backend (Restored)
+// ---------------------------------------------------------------------------
+export * from './seasons';
+export * from './tournaments';

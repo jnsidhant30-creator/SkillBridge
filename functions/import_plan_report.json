@@ -1,0 +1,78 @@
+{
+  "total": 5512,
+  "duplicates": 50,
+  "missingId": 0,
+  "newWrites": 5462,
+  "sample": [
+    {
+      "id": "aishe_c-65963",
+      "name": "SHRI JAGDAMBA ACADEMY OF REHABILITATION SCIENCE",
+      "normalizedName": "shrijagdambaacademyofrehabilitationscience",
+      "type": "AFFILIATED_COLLEGE",
+      "state": "Rajasthan",
+      "district": "Ganganagar",
+      "city": "Ganganagar",
+      "aisheCode": "C-65963",
+      "source": "AISHE_OFFICIAL",
+      "isActive": true,
+      "importYear": "2026",
+      "importedAt": "2026-10-10T08:18:52.060Z"
+    },
+    {
+      "id": "aishe_c-65964",
+      "name": "SHRI JAGDAMBA TEACHER BED EDUCATION VI COLLEGE",
+      "normalizedName": "shrijagdambateacherbededucationvicollege",
+      "type": "AFFILIATED_COLLEGE",
+      "state": "Rajasthan",
+      "district": "Ganganagar",
+      "city": "Ganganagar",
+      "aisheCode": "C-65964",
+      "source": "AISHE_OFFICIAL",
+      "isActive": true,
+      "importYear": "2026",
+      "importedAt": "2026-10-10T08:18:52.061Z"
+    },
+    {
+      "id": "aishe_c-25111",
+      "name": "Regional College for Education,Research & Tech. ,Jaipur",
+      "normalizedName": "regionalcollegeforeducationresearchtechjaipur",
+      "type": "AFFILIATED_COLLEGE",
+      "state": "Rajasthan",
+      "district": "Jaipur",
+      "city": "Jaipur",
+      "aisheCode": "C-25111",
+      "source": "AISHE_OFFICIAL",
+      "isActive": true,
+      "importYear": "2026",
+      "importedAt": "2026-10-10T08:18:52.061Z"
+    },
+    {
+      "id": "aishe_c-61846",
+      "name": "GLOBAL COLLEGE OF PHARMACY SIKAR",
+      "normalizedName": "globalcollegeofpharmacysikar",
+      "type": "AFFILIATED_COLLEGE",
+      "state": "Rajasthan",
+      "district": "Sikar",
+      "city": "Sikar",
+      "aisheCode": "C-61846",
+      "source": "AISHE_OFFICIAL",
+      "isActive": true,
+      "importYear": "2026",
+      "importedAt": "2026-10-10T08:18:52.061Z"
+    },
+    {
+      "id": "aishe_c-25126",
+      "name": "Aayojan School of Architecture,Jaipur",
+      "normalizedName": "aayojanschoolofarchitecturejaipur",
+      "type": "AFFILIATED_COLLEGE",
+      "state": "Rajasthan",
+      "district": "Jaipur",
+      "city": "Jaipur",
+      "aisheCode": "C-25126",
+      "source": "AISHE_OFFICIAL",
+      "isActive": true,
+      "importYear": "2026",
+      "importedAt": "2026-10-10T08:18:52.061Z"
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "scannedRecords": {
+    "comprehensive": 4626,
+    "universities": 15
+  },
+  "duplicateIds": [],
+  "duplicateAishe": [
+    {
+      "aisheCode": "U-0395",
+      "existingId": "univ-raj-008",
+      "existingName": "Indian Institute of Technology Jodhpur",
+      "duplicateId": "univ-rj-u-0395",
+      "duplicateName": "Indian Institute of Technology, Jodhpur",
+      "duplicateDistrict": "Jodhpur"
+    },
+    {
+      "aisheCode": "U-0391",
+      "existingId": "univ-raj-011",
+      "existingName": "Birla Institute of Technology and Science, Pilani",
+      "duplicateId": "univ-rj-u-0391",
+      "duplicateName": "Birla Institute of Technology & Sciences, Pilani",
+      "duplicateDistrict": "Jhunjhunu"
+    }
+  ],
+  "duplicateNameLoc": [
+    {
+      "name": "Shekhawati TT College., Jhunjhunun",
+      "district": "Jhunjhunu",
+      "existingId": "coll-rj-c-38585",
+      "existingAishe": "C-38585",
+      "duplicateId": "coll-rj-c-39080",
+      "duplicateAishe": "C-39080"
+    },
+    {
+      "name": "Rajasthan TT College., Jhunjhunun",
+      "district": "Jhunjhunu",
+      "existingId": "coll-rj-c-38289",
+      "existingAishe": "C-38289",
+      "duplicateId": "coll-rj-c-38376",
+      "duplicateAishe": "C-38376"
+    },
+    {
+      "name": "Indian Institute of Technology, Jodhpur",
+      "district": "Jodhpur",
+      "existingId": "univ-raj-008",
+      "existingAishe": "U-0395",
+      "duplicateId": "univ-rj-u-0395",
+      "duplicateAishe": "U-0395"
+    },
+    {
+      "name": "MANIPAL UNIVERSITY, JAIPUR",
+      "district": "Jaipur",
+      "existingId": "univ-raj-013",
+      "duplicateId": "univ-rj-u-0749",
+      "duplicateAishe": "U-0749"
+    }
+  ],
+  "nameDuplicateSample": [
+    {
+      "normName": "indian institute of technology jodhpur",
+      "count": 2,
+      "locations": [
+        "univ-raj-008 (Jodhpur, AISHE: U-0395)",
+        "univ-rj-u-0395 (Jodhpur, AISHE: U-0395)"
+      ]
+    },
+    {
+      "normName": "manipal university jaipur",
+      "count": 2,
+      "locations": [
+        "univ-raj-013 (Jaipur, AISHE: None)",
+        "univ-rj-u-0749 (Jaipur, AISHE: U-0749)"
+      ]
+    },
+    {
+      "normName": "shekhawati tt college jhunjhunun",
+      "count": 2,
+      "locations": [
+        "coll-rj-c-38585 (Jhunjhunu, AISHE: C-38585)",
+        "coll-rj-c-39080 (Jhunjhunu, AISHE: C-39080)"
+      ]
+    },
+    {
+      "normName": "rajasthan tt college jhunjhunun",
+      "count": 2,
+      "locations": [
+        "coll-rj-c-38289 (Jhunjhunu, AISHE: C-38289)",
+        "coll-rj-c-38376 (Jhunjhunu, AISHE: C-38376)"
+      ]
+    }
+  ]
+}

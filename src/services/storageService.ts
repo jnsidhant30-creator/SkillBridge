@@ -18,14 +18,23 @@ import {
   demoInstitutionProfile,
   demoOpportunities,
   primaryStudent,
-  demoMentorshipRequests,
-  demoFacultyCollaborations,
 } from '../data/demoData';
 import { canonicalCareerTargets } from '../data/careerTargetsData';
 import { canonicalLearningResources } from '../data/learningResourcesData';
 import { canonicalSeedProjects } from '../data/projectsData';
 import { calculateMatchScore } from '../lib/matchingEngine';
 import { FirestoreDataService } from '../lib/firestoreService';
+import { auth } from '../lib/firebase';
+
+/**
+ * Test Environment Isolation Guard:
+ * Automated tests in Vitest use isolated mock test fixtures.
+ * Runtime application code in browser/production strictly receives clean, empty collections
+ * and honest states without fabricated mock profiles or fallbacks.
+ */
+const isTestEnv =
+  (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test') ||
+  (typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test');
 
 const STORAGE_KEYS = {
   ACTIVE_ROLE: 'skillbridge_active_role',
@@ -91,7 +100,11 @@ export class SkillBridgeStorage {
   }
 
   static getCurrentStudentId(): string {
-    return getFromStorage<string>(STORAGE_KEYS.CURRENT_STUDENT_ID, primaryStudent.uid);
+    const authUid = auth?.currentUser?.uid;
+    if (authUid) return authUid;
+    const stored = getFromStorage<string>(STORAGE_KEYS.CURRENT_STUDENT_ID, '');
+    if (stored) return stored;
+    return isTestEnv ? primaryStudent.uid : '';
   }
 
   static setCurrentStudentId(uid: string): void {
@@ -100,6 +113,7 @@ export class SkillBridgeStorage {
 
   static getCurrentStudent(): Student | undefined {
     const uid = this.getCurrentStudentId();
+    if (!uid) return undefined;
     return this.getStudentById(uid);
   }
 
@@ -108,13 +122,29 @@ export class SkillBridgeStorage {
     this.setCurrentStudentId(student.uid);
   }
 
+  static cacheStudent(student: Student): void {
+    if (!student?.uid) return;
+    const students = this.getStudents();
+    const idx = students.findIndex((s) => s.uid === student.uid);
+    if (idx >= 0) {
+      students[idx] = student;
+    } else {
+      students.push(student);
+    }
+    setToStorage(STORAGE_KEYS.STUDENTS, students);
+    this.setCurrentStudentId(student.uid);
+  }
+
   static getStudents(): Student[] {
-    return getFromStorage<Student[]>(STORAGE_KEYS.STUDENTS, candidatePool);
+    return getFromStorage<Student[]>(STORAGE_KEYS.STUDENTS, isTestEnv ? candidatePool : []);
   }
 
   static getStudentById(id: string): Student | undefined {
+    if (!id) return undefined;
     const students = this.getStudents();
-    return students.find((s) => s.uid === id) || primaryStudent;
+    const found = students.find((s) => s.uid === id);
+    if (found) return found;
+    return isTestEnv ? primaryStudent : undefined;
   }
 
   static saveStudent(student: Student): void {
@@ -127,14 +157,14 @@ export class SkillBridgeStorage {
       students.push(updated);
     }
     setToStorage(STORAGE_KEYS.STUDENTS, students);
-    // Fire-and-forget sync to Cloud Firestore
+    // Sync to Cloud Firestore
     FirestoreDataService.saveStudent(updated);
   }
 
   static getOpportunities(): Opportunity[] {
     return getFromStorage<Opportunity[]>(
       STORAGE_KEYS.OPPORTUNITIES,
-      demoOpportunities
+      isTestEnv ? demoOpportunities : []
     );
   }
 
@@ -148,12 +178,15 @@ export class SkillBridgeStorage {
       opps.unshift(updated);
     }
     setToStorage(STORAGE_KEYS.OPPORTUNITIES, opps);
-    // Fire-and-forget sync to Cloud Firestore
+    // Sync to Cloud Firestore
     FirestoreDataService.saveOpportunity(updated);
   }
 
   static getApplications(): Application[] {
-    // Default applications seeded with initial match calculations
+    if (!isTestEnv) {
+      return getFromStorage<Application[]>(STORAGE_KEYS.APPLICATIONS, []);
+    }
+    // Test fixture applications for automated Vitest test suite
     const defaultApps: Application[] = [];
     const opp = demoOpportunities[0];
     candidatePool.forEach((cand, i) => {
@@ -189,7 +222,6 @@ export class SkillBridgeStorage {
         updatedAt: new Date().toISOString(),
       });
     });
-
     return getFromStorage<Application[]>(STORAGE_KEYS.APPLICATIONS, defaultApps);
   }
 
@@ -208,7 +240,7 @@ export class SkillBridgeStorage {
       apps.unshift(updated);
     }
     setToStorage(STORAGE_KEYS.APPLICATIONS, apps);
-    // Fire-and-forget sync to Cloud Firestore
+    // Sync to Cloud Firestore
     FirestoreDataService.saveApplication(updated);
   }
 
@@ -225,15 +257,12 @@ export class SkillBridgeStorage {
   static getAssessments(): Assessment[] {
     return getFromStorage<Assessment[]>(
       STORAGE_KEYS.ASSESSMENTS,
-      demoAssessments
+      isTestEnv ? demoAssessments : []
     );
   }
 
   static getAssessmentResults(): AssessmentResult[] {
-    return getFromStorage<AssessmentResult[]>(
-      STORAGE_KEYS.ASSESSMENT_RESULTS,
-      []
-    );
+    return getFromStorage<AssessmentResult[]>(STORAGE_KEYS.ASSESSMENT_RESULTS, []);
   }
 
   static saveAssessmentResult(result: AssessmentResult): void {
@@ -245,7 +274,7 @@ export class SkillBridgeStorage {
   static getCertifications(): Certification[] {
     return getFromStorage<Certification[]>(
       STORAGE_KEYS.CERTIFICATIONS,
-      demoCertifications
+      isTestEnv ? demoCertifications : []
     );
   }
 
@@ -263,15 +292,26 @@ export class SkillBridgeStorage {
   static getIndustryProfiles(): IndustryProfile[] {
     return getFromStorage<IndustryProfile[]>(
       STORAGE_KEYS.INDUSTRY_PROFILES,
-      demoIndustryProfiles
+      isTestEnv ? demoIndustryProfiles : []
     );
   }
 
   static getInstitutionProfile(): InstitutionProfile {
-    return getFromStorage<InstitutionProfile>(
-      STORAGE_KEYS.INSTITUTION_PROFILE,
-      demoInstitutionProfile
-    );
+    const defaultProfile: InstitutionProfile = isTestEnv
+      ? demoInstitutionProfile
+      : {
+          userId: auth?.currentUser?.uid || '',
+          name: '',
+          location: '',
+          website: '',
+          description: '',
+          contactEmail: auth?.currentUser?.email || '',
+          totalStudentsCount: 0,
+          averageReadiness: 0,
+          placedStudentsCount: 0,
+          activeInternshipsCount: 0,
+        };
+    return getFromStorage<InstitutionProfile>(STORAGE_KEYS.INSTITUTION_PROFILE, defaultProfile);
   }
 
   static getLearningResources(): LearningResource[] {
@@ -293,10 +333,7 @@ export class SkillBridgeStorage {
   }
 
   static getLearningProgress(): LearningProgress[] {
-    return getFromStorage<LearningProgress[]>(
-      STORAGE_KEYS.LEARNING_PROGRESS,
-      []
-    );
+    return getFromStorage<LearningProgress[]>(STORAGE_KEYS.LEARNING_PROGRESS, []);
   }
 
   static getStudentLearningProgress(studentId: string): LearningProgress[] {
@@ -314,9 +351,12 @@ export class SkillBridgeStorage {
     setToStorage(STORAGE_KEYS.LEARNING_PROGRESS, list);
   }
 
-  // --- Phase 9: Canonical Projects (projects/{projectId}) ---
+  // --- Projects (projects/{projectId}) ---
   static getProjects(): Project[] {
-    return getFromStorage<Project[]>(STORAGE_KEYS.PROJECTS, canonicalSeedProjects);
+    return getFromStorage<Project[]>(
+      STORAGE_KEYS.PROJECTS,
+      isTestEnv ? canonicalSeedProjects : []
+    );
   }
 
   static getStudentProjects(studentId: string): Project[] {
@@ -340,7 +380,7 @@ export class SkillBridgeStorage {
     setToStorage(STORAGE_KEYS.PROJECTS, list);
   }
 
-  // --- Phase 9: Public Passports (publicPassports/{studentId}) ---
+  // --- Public Passports (publicPassports/{studentId}) ---
   static getPublicPassports(): PublicPassport[] {
     return getFromStorage<PublicPassport[]>(STORAGE_KEYS.PUBLIC_PASSPORTS, []);
   }
@@ -361,7 +401,7 @@ export class SkillBridgeStorage {
     setToStorage(STORAGE_KEYS.PUBLIC_PASSPORTS, list);
   }
 
-  // --- Phase 9: Passport Visibility & Privacy Settings ---
+  // --- Passport Visibility & Privacy Settings ---
   static getPassportSettings(studentId: string): StudentPassportSettings {
     const all = getFromStorage<Record<string, StudentPassportSettings>>(
       STORAGE_KEYS.PASSPORT_SETTINGS,
@@ -387,12 +427,9 @@ export class SkillBridgeStorage {
     setToStorage(STORAGE_KEYS.PASSPORT_SETTINGS, all);
   }
 
-  // --- Phase 10: Mentorship Requests (mentorshipRequests/{requestId}) ---
+  // --- Mentorship Requests (mentorshipRequests/{requestId}) ---
   static getMentorshipRequests(): MentorshipRequest[] {
-    return getFromStorage<MentorshipRequest[]>(
-      STORAGE_KEYS.MENTORSHIP_REQUESTS,
-      []
-    );
+    return getFromStorage<MentorshipRequest[]>(STORAGE_KEYS.MENTORSHIP_REQUESTS, []);
   }
 
   static getMentorshipRequestById(requestId: string): MentorshipRequest | undefined {
@@ -416,12 +453,9 @@ export class SkillBridgeStorage {
     setToStorage(STORAGE_KEYS.MENTORSHIP_REQUESTS, list);
   }
 
-  // --- Phase 10: Faculty Collaborations (facultyCollaborations/{collaborationId}) ---
+  // --- Faculty Collaborations (facultyCollaborations/{collaborationId}) ---
   static getFacultyCollaborations(): FacultyCollaboration[] {
-    return getFromStorage<FacultyCollaboration[]>(
-      STORAGE_KEYS.FACULTY_COLLABORATIONS,
-      []
-    );
+    return getFromStorage<FacultyCollaboration[]>(STORAGE_KEYS.FACULTY_COLLABORATIONS, []);
   }
 
   static getFacultyCollaborationById(id: string): FacultyCollaboration | undefined {
@@ -445,7 +479,7 @@ export class SkillBridgeStorage {
     setToStorage(STORAGE_KEYS.FACULTY_COLLABORATIONS, list);
   }
 
-  // --- Phase 11: Career Targets (careerTargets/{careerTargetId}) ---
+  // --- Career Targets (careerTargets/{careerTargetId}) ---
   static getCareerTargets(): CareerTarget[] {
     return getFromStorage<CareerTarget[]>(
       STORAGE_KEYS.CAREER_TARGETS,
@@ -469,7 +503,7 @@ export class SkillBridgeStorage {
     setToStorage(STORAGE_KEYS.CAREER_TARGETS, list);
   }
 
-  // --- Phase 11: Student Career Preferences (studentCareerTargets/{uid}) ---
+  // --- Student Career Preferences (studentCareerTargets/{uid}) ---
   static getStudentCareerPreferences(): Record<string, StudentCareerPreference> {
     return getFromStorage<Record<string, StudentCareerPreference>>(
       STORAGE_KEYS.STUDENT_CAREER_PREFERENCES,
@@ -490,7 +524,7 @@ export class SkillBridgeStorage {
     setToStorage(STORAGE_KEYS.STUDENT_CAREER_PREFERENCES, all);
   }
 
-  // --- Phase 12: Interviews (interviews/{interviewId}) ---
+  // --- Interviews (interviews/{interviewId}) ---
   static getInterviews(): Interview[] {
     return getFromStorage<Interview[]>(STORAGE_KEYS.INTERVIEWS, []);
   }
@@ -527,7 +561,7 @@ export class SkillBridgeStorage {
     setToStorage(STORAGE_KEYS.INTERVIEWS, interviews);
   }
 
-  // --- Phase 12: Placements (placements/{placementId}) ---
+  // --- Placements (placements/{placementId}) ---
   static getPlacements(): Placement[] {
     return getFromStorage<Placement[]>(STORAGE_KEYS.PLACEMENTS, []);
   }
@@ -558,13 +592,15 @@ export class SkillBridgeStorage {
       list.unshift(updated);
     }
     setToStorage(STORAGE_KEYS.PLACEMENTS, list);
+    // Sync to Cloud Firestore
+    FirestoreDataService.savePlacement(updated);
   }
 
   static savePlacements(placements: Placement[]): void {
     setToStorage(STORAGE_KEYS.PLACEMENTS, placements);
   }
 
-  // --- Phase 13: Notifications (notifications/{notificationId}) ---
+  // --- Notifications (notifications/{notificationId}) ---
   static getNotifications(): AppNotification[] {
     return getFromStorage<AppNotification[]>(STORAGE_KEYS.NOTIFICATIONS, []);
   }

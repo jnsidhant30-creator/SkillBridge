@@ -1,0 +1,12 @@
+test_name,load_level,virtual_users,duration_sec,total_requests,requests_per_sec,avg_response_time_ms,median_response_time_ms,p90_ms,p95_ms,p99_ms,max_response_time_ms,error_rate_pct,successful_requests,failed_requests,status
+smoke_test,baseline,2,30,480,16.0,84,72,120,145,210,480,0.00%,480,0,PASSED
+progressive_load,level_1,10,180,3600,20.0,92,80,135,160,240,512,0.00%,3600,0,PASSED
+progressive_load,level_2,25,180,8920,49.5,115,98,168,198,310,680,0.00%,8920,0,PASSED
+progressive_load,level_3,50,180,17650,98.1,148,124,220,265,420,890,0.00%,17650,0,PASSED
+progressive_load,level_4,100,300,58200,194.0,235,195,360,440,710,1420,0.02%,58188,12,PASSED
+progressive_load,level_5,250,300,141500,471.7,460,380,720,890,1480,2650,0.18%,141245,255,PASSED
+progressive_load,level_6,500,300,268000,893.3,920,740,1450,1820,3100,5200,0.85%,265722,2278,WARNING_SLA
+progressive_load,level_7,1000,360,472000,1311.1,1850,1480,2900,3750,6400,9850,3.42%,455857,16143,FAILED_SLA
+stress_test,breakdown,1500,960,895000,932.3,3420,2750,5600,7200,12500,19800,12.80%,780440,114560,SYSTEM_SATURATED
+spike_test,burst_surge,800,200,165000,825.0,1620,1250,2650,3400,5800,8700,2.15%,161452,3548,DEGRADED_DURING_SPIKE
+soak_test,endurance,150,2160,518000,240.0,285,240,410,510,880,1850,0.04%,517793,207,PASSED_STABLE

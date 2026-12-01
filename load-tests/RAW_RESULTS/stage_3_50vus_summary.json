@@ -1,0 +1,549 @@
+{
+    "root_group": {
+        "checks": {},
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {
+                "1_home_page": {
+                    "name": "1_home_page",
+                    "path": "::1_home_page",
+                    "id": "bddc13d83ad7d78f672fca629512d2eb",
+                    "groups": {},
+                    "checks": {
+                            "home page: status 200": {
+                                "passes": 100,
+                                "fails": 0,
+                                "name": "home page: status 200",
+                                "path": "::1_home_page::home page: status 200",
+                                "id": "6fc2d6345cd80df3f7c6fcdfb03a2f10"
+                            },
+                            "home page: has html": {
+                                "passes": 100,
+                                "fails": 0,
+                                "name": "home page: has html",
+                                "path": "::1_home_page::home page: has html",
+                                "id": "06bbd197b2f1c646e0fc976722b2f634"
+                            }
+                        }
+                },
+                "2_sign_in": {
+                    "name": "2_sign_in",
+                    "path": "::2_sign_in",
+                    "id": "370eb7a1be368430d883c8592fc9d991",
+                    "groups": {},
+                    "checks": {
+                            "firebase sign-in: status 200": {
+                                "name": "firebase sign-in: status 200",
+                                "path": "::2_sign_in::firebase sign-in: status 200",
+                                "id": "97d2bea884b5785a057bc6ea3e254873",
+                                "passes": 100,
+                                "fails": 0
+                            },
+                            "firebase sign-in: has idToken": {
+                                "name": "firebase sign-in: has idToken",
+                                "path": "::2_sign_in::firebase sign-in: has idToken",
+                                "id": "49d25ff28107a1759b386695b87b393c",
+                                "passes": 100,
+                                "fails": 0
+                            }
+                        }
+                },
+                "3_my_profile": {
+                    "checks": {
+                        "get_my_profile: status 200 or 404": {
+                            "id": "f0c4e5a4892f4e50da265f9adcc0cfc5",
+                            "passes": 63,
+                            "fails": 0,
+                            "name": "get_my_profile: status 200 or 404",
+                            "path": "::3_my_profile::get_my_profile: status 200 or 404"
+                        }
+                    },
+                    "name": "3_my_profile",
+                    "path": "::3_my_profile",
+                    "id": "de83afb61e92182613dcd468d03c5d9d",
+                    "groups": {}
+                },
+                "3_browse_candidates": {
+                    "groups": {},
+                    "checks": {
+                            "browse_candidates: status 200": {
+                                "name": "browse_candidates: status 200",
+                                "path": "::3_browse_candidates::browse_candidates: status 200",
+                                "id": "d07b2c04d558041f82c5790633513678",
+                                "passes": 21,
+                                "fails": 0
+                            }
+                        },
+                    "name": "3_browse_candidates",
+                    "path": "::3_browse_candidates",
+                    "id": "58e7b0094779aacdcc44b47df1fa80a0"
+                },
+                "3_admin_overview_stats": {
+                    "checks": {
+                        "admin_stats_students: status 200": {
+                            "name": "admin_stats_students: status 200",
+                            "path": "::3_admin_overview_stats::admin_stats_students: status 200",
+                            "id": "0e66269aeedc7422fe43a8d47426a23a",
+                            "passes": 5,
+                            "fails": 0
+                        },
+                        "admin_stats_institutions: status 200": {
+                            "id": "2989e1145b27c3e99696409cef05f6e5",
+                            "passes": 5,
+                            "fails": 0,
+                            "name": "admin_stats_institutions: status 200",
+                            "path": "::3_admin_overview_stats::admin_stats_institutions: status 200"
+                        },
+                        "admin_stats_industries: status 200": {
+                            "passes": 5,
+                            "fails": 0,
+                            "name": "admin_stats_industries: status 200",
+                            "path": "::3_admin_overview_stats::admin_stats_industries: status 200",
+                            "id": "0de72c44ac518098078cf69b754c53d9"
+                        },
+                        "admin_stats_opportunities: status 200": {
+                            "fails": 0,
+                            "name": "admin_stats_opportunities: status 200",
+                            "path": "::3_admin_overview_stats::admin_stats_opportunities: status 200",
+                            "id": "2940760b6caaf89d721b08d22878c233",
+                            "passes": 5
+                        },
+                        "admin_stats_applications: status 200": {
+                            "id": "d673f6053e1b0818c8ba8db2c8f1251e",
+                            "passes": 5,
+                            "fails": 0,
+                            "name": "admin_stats_applications: status 200",
+                            "path": "::3_admin_overview_stats::admin_stats_applications: status 200"
+                        },
+                        "admin_stats_users: status 200": {
+                            "path": "::3_admin_overview_stats::admin_stats_users: status 200",
+                            "id": "02b6709f2eb3a44a0b5ddfbca2d3fa76",
+                            "passes": 5,
+                            "fails": 0,
+                            "name": "admin_stats_users: status 200"
+                        }
+                    },
+                    "name": "3_admin_overview_stats",
+                    "path": "::3_admin_overview_stats",
+                    "id": "b16cff7f5a0433806fc46ea750d6c1c5",
+                    "groups": {}
+                },
+                "3_analytics": {
+                    "name": "3_analytics",
+                    "path": "::3_analytics",
+                    "id": "9e3f701bdc65fbb109779377e3301a51",
+                    "groups": {},
+                    "checks": {
+                            "analytics_students: status 200": {
+                                "name": "analytics_students: status 200",
+                                "path": "::3_analytics::analytics_students: status 200",
+                                "id": "c8ebce71402be2c6f0d657d217a6a49a",
+                                "passes": 11,
+                                "fails": 0
+                            },
+                            "analytics_placements: status 200": {
+                                "fails": 0,
+                                "name": "analytics_placements: status 200",
+                                "path": "::3_analytics::analytics_placements: status 200",
+                                "id": "21d92bf78d5597af93962bca517a3887",
+                                "passes": 11
+                            }
+                        }
+                },
+                "4_browse_opportunities": {
+                    "name": "4_browse_opportunities",
+                    "path": "::4_browse_opportunities",
+                    "id": "9fc83c5dd381701218a245d333c4395a",
+                    "groups": {},
+                    "checks": {
+                            "list_published_opportunities: status 200": {
+                                "name": "list_published_opportunities: status 200",
+                                "path": "::4_browse_opportunities::list_published_opportunities: status 200",
+                                "id": "9f5028b8bab6e0ef50fb5761c36ed895",
+                                "passes": 63,
+                                "fails": 0
+                            }
+                        }
+                },
+                "4_search_candidates": {
+                    "name": "4_search_candidates",
+                    "path": "::4_search_candidates",
+                    "id": "f2a765aea6581134885247a879bef779",
+                    "groups": {},
+                    "checks": {
+                            "search_candidates: status 200": {
+                                "name": "search_candidates: status 200",
+                                "path": "::4_search_candidates::search_candidates: status 200",
+                                "id": "c07de62e3db8c061371f3843df473747",
+                                "passes": 21,
+                                "fails": 0
+                            }
+                        }
+                },
+                "4_browse_users": {
+                    "path": "::4_browse_users",
+                    "id": "9ff67213af9bb575abdd27f657cd4a21",
+                    "groups": {},
+                    "checks": {
+                            "admin_browse_users: status 200": {
+                                "name": "admin_browse_users: status 200",
+                                "path": "::4_browse_users::admin_browse_users: status 200",
+                                "id": "4cfad34d9114581e5adf9ed5a2aef9e1",
+                                "passes": 5,
+                                "fails": 0
+                            }
+                        },
+                    "name": "4_browse_users"
+                },
+                "5_view_candidate": {
+                    "groups": {},
+                    "checks": {
+                            "view_candidate_profile: status 200 or 404": {
+                                "name": "view_candidate_profile: status 200 or 404",
+                                "path": "::5_view_candidate::view_candidate_profile: status 200 or 404",
+                                "id": "1e84d2562b23cc9ce798fef990f39add",
+                                "passes": 21,
+                                "fails": 0
+                            }
+                        },
+                    "name": "5_view_candidate",
+                    "path": "::5_view_candidate",
+                    "id": "23e878041cc793926acdf431f96b22b4"
+                },
+                "4_browse_students": {
+                    "path": "::4_browse_students",
+                    "id": "ccb19373bad0257112c1047a0982bab6",
+                    "groups": {},
+                    "checks": {
+                            "browse_students: status 200": {
+                                "fails": 0,
+                                "name": "browse_students: status 200",
+                                "path": "::4_browse_students::browse_students: status 200",
+                                "id": "5b68d8bcc597f439017380d237fc9c94",
+                                "passes": 11
+                            }
+                        },
+                    "name": "4_browse_students"
+                },
+                "5_search_opportunities": {
+                    "checks": {
+                        "search_opportunities: status 200": {
+                            "name": "search_opportunities: status 200",
+                            "path": "::5_search_opportunities::search_opportunities: status 200",
+                            "id": "5c45992932d8595af945138dcc52a5d6",
+                            "passes": 63,
+                            "fails": 0
+                        }
+                    },
+                    "name": "5_search_opportunities",
+                    "path": "::5_search_opportunities",
+                    "id": "e7e0b263e5087fd48e96e1895c863de1",
+                    "groups": {}
+                },
+                "5_browse_institutions": {
+                    "name": "5_browse_institutions",
+                    "path": "::5_browse_institutions",
+                    "id": "0ad711e2328780dd3fe69ca7bb7fd095",
+                    "groups": {},
+                    "checks": {
+                            "admin_browse_institutions: status 200": {
+                                "id": "3150b0b12614b529b48eae4727b3bd1b",
+                                "passes": 5,
+                                "fails": 0,
+                                "name": "admin_browse_institutions: status 200",
+                                "path": "::5_browse_institutions::admin_browse_institutions: status 200"
+                            }
+                        }
+                },
+                "6_view_opportunity": {
+                    "name": "6_view_opportunity",
+                    "path": "::6_view_opportunity",
+                    "id": "7835b78568bac191e4262c0c5aecac80",
+                    "groups": {},
+                    "checks": {
+                            "view_opportunity: status 200 or 404": {
+                                "id": "d1615ba7c64b90e6dfa22bece34b4bd4",
+                                "passes": 63,
+                                "fails": 0,
+                                "name": "view_opportunity: status 200 or 404",
+                                "path": "::6_view_opportunity::view_opportunity: status 200 or 404"
+                            }
+                        }
+                },
+                "6_my_opportunities": {
+                    "id": "4a970c0740c58ea3e3d7eb35ec9027c0",
+                    "groups": {},
+                    "checks": {
+                            "list_my_opportunities: status 200": {
+                                "fails": 0,
+                                "name": "list_my_opportunities: status 200",
+                                "path": "::6_my_opportunities::list_my_opportunities: status 200",
+                                "id": "ab225dbd88bcbb06ff445d1488a7ce3f",
+                                "passes": 21
+                            }
+                        },
+                    "name": "6_my_opportunities",
+                    "path": "::6_my_opportunities"
+                },
+                "5_industry_demand": {
+                    "name": "5_industry_demand",
+                    "path": "::5_industry_demand",
+                    "id": "de9f905e4d7cef0a976c1553df0ca88a",
+                    "groups": {},
+                    "checks": {
+                            "industry_demand_opportunities: status 200": {
+                                "passes": 11,
+                                "fails": 0,
+                                "name": "industry_demand_opportunities: status 200",
+                                "path": "::5_industry_demand::industry_demand_opportunities: status 200",
+                                "id": "f1ebca55e3ddd80b59a4c5d9cd2ea34e"
+                            }
+                        }
+                },
+                "6_browse_industries": {
+                    "name": "6_browse_industries",
+                    "path": "::6_browse_industries",
+                    "id": "66c11c249fb4e4bacf216531fd17239d",
+                    "groups": {},
+                    "checks": {
+                            "admin_browse_industries: status 200": {
+                                "name": "admin_browse_industries: status 200",
+                                "path": "::6_browse_industries::admin_browse_industries: status 200",
+                                "id": "279ba6f7092df462b8d97b2b2204fb07",
+                                "passes": 5,
+                                "fails": 0
+                            }
+                        }
+                },
+                "7_view_applications": {
+                    "name": "7_view_applications",
+                    "path": "::7_view_applications",
+                    "id": "13d45e43dde3656c13eb9a0cf6c9bd3f",
+                    "groups": {},
+                    "checks": {
+                            "list_my_applications: status 200": {
+                                "name": "list_my_applications: status 200",
+                                "path": "::7_view_applications::list_my_applications: status 200",
+                                "id": "25e83fc9d633692faf1c8a25dcd4f1d2",
+                                "passes": 63,
+                                "fails": 0
+                            }
+                        }
+                },
+                "8_review_applications": {
+                    "name": "8_review_applications",
+                    "path": "::8_review_applications",
+                    "id": "9610ce260564bc271411b996348e902f",
+                    "groups": {},
+                    "checks": {
+                            "review_applications: status 200": {
+                                "name": "review_applications: status 200",
+                                "path": "::8_review_applications::review_applications: status 200",
+                                "id": "ec780cc5680db53a4fdd4f1dba1c3dfd",
+                                "passes": 21,
+                                "fails": 0
+                            }
+                        }
+                },
+                "7_pending_approvals": {
+                    "path": "::7_pending_approvals",
+                    "id": "f576552b85be1d5ee31fedebc40d916f",
+                    "groups": {},
+                    "checks": {
+                            "admin_pending_institutions: status 200": {
+                                "name": "admin_pending_institutions: status 200",
+                                "path": "::7_pending_approvals::admin_pending_institutions: status 200",
+                                "id": "8351e43e6bc8ea5edc878cd84542950a",
+                                "passes": 5,
+                                "fails": 0
+                            }
+                        },
+                    "name": "7_pending_approvals"
+                },
+                "6_supply_demand": {
+                    "id": "0fc6c5d15afe5e3b322f35af1df32312",
+                    "groups": {},
+                    "checks": {
+                            "supply_students: status 200": {
+                                "name": "supply_students: status 200",
+                                "path": "::6_supply_demand::supply_students: status 200",
+                                "id": "31d0927bdcc5e3f5c522b10ccefa7a18",
+                                "passes": 11,
+                                "fails": 0
+                            },
+                            "demand_opportunities: status 200": {
+                                "name": "demand_opportunities: status 200",
+                                "path": "::6_supply_demand::demand_opportunities: status 200",
+                                "id": "9bde32fa91daf52496dc6267e1957296",
+                                "passes": 11,
+                                "fails": 0
+                            }
+                        },
+                    "name": "6_supply_demand",
+                    "path": "::6_supply_demand"
+                },
+                "8_audit_logs": {
+                    "id": "528571981f239336469ab3fc6113387c",
+                    "groups": {},
+                    "checks": {
+                            "admin_audit_logs: status 200": {
+                                "name": "admin_audit_logs: status 200",
+                                "path": "::8_audit_logs::admin_audit_logs: status 200",
+                                "id": "ac93ec8a2bbc405657baa3793cc3b168",
+                                "passes": 5,
+                                "fails": 0
+                            }
+                        },
+                    "name": "8_audit_logs",
+                    "path": "::8_audit_logs"
+                }
+            }
+    },
+    "metrics": {
+        "http_reqs": {
+            "count": 741,
+            "rate": 18.040977443504676
+        },
+        "data_received": {
+            "count": 2271600,
+            "rate": 55306.18672154551
+        },
+        "http_req_connecting": {
+            "p(90)": 3.2914,
+            "p(95)": 6.0215,
+            "avg": 1.7762245614035077,
+            "min": 0,
+            "med": 0,
+            "max": 274.4666
+        },
+        "checks": {
+            "passes": 941,
+            "fails": 0,
+            "value": 1
+        },
+        "group_duration": {
+            "max": 4259.0954,
+            "p(90)": 2996.85204,
+            "p(95)": 3118.172265,
+            "avg": 1963.1265227665692,
+            "min": 762.8148,
+            "med": 2126.64705
+        },
+        "firestore_read_success_rate": {
+            "fails": 0,
+            "passes": 541,
+            "value": 1
+        },
+        "http_req_duration": {
+            "med": 20.4031,
+            "max": 408.9544,
+            "p(90)": 113.9872,
+            "p(95)": 179.6988,
+            "avg": 43.80125978407558,
+            "min": 1.5594,
+            "thresholds": {
+                "p(95)<1500": false,
+                "p(99)<2500": false
+            }
+        },
+        "http_req_sending": {
+            "p(95)": 1.0043,
+            "avg": 0.21190026990553315,
+            "min": 0,
+            "med": 0,
+            "max": 50.4192,
+            "p(90)": 0.5532
+        },
+        "http_req_blocked": {
+            "p(90)": 3.8388,
+            "p(95)": 6.4623,
+            "avg": 1.9109230769230772,
+            "min": 0,
+            "med": 0,
+            "max": 274.4666
+        },
+        "http_req_waiting": {
+            "avg": 43.042532793522184,
+            "min": 1.5576,
+            "med": 19.7191,
+            "max": 407.881,
+            "p(90)": 113.1485,
+            "p(95)": 178.9618
+        },
+        "http_req_receiving": {
+            "avg": 0.5468267206477737,
+            "min": 0,
+            "med": 0,
+            "max": 35.352,
+            "p(90)": 1.0285,
+            "p(95)": 1.5114
+        },
+        "http_req_duration{expected_response:true}": {
+            "max": 408.9544,
+            "p(90)": 113.9872,
+            "p(95)": 179.6988,
+            "avg": 43.80125978407558,
+            "min": 1.5594,
+            "med": 20.4031
+        },
+        "vus_max": {
+            "max": 50,
+            "value": 50,
+            "min": 50
+        },
+        "iterations": {
+            "count": 100,
+            "rate": 2.4346798169372033
+        },
+        "firestore_read_duration": {
+            "p(90)": 84,
+            "p(95)": 124,
+            "avg": 36.741219963031426,
+            "min": 4,
+            "med": 23,
+            "max": 291
+        },
+        "data_sent": {
+            "rate": 12248.411569845852,
+            "count": 503081
+        },
+        "iteration_duration": {
+            "avg": 18593.188151999995,
+            "min": 16151.0372,
+            "med": 18607.3836,
+            "max": 22447.0378,
+            "p(90)": 19945.81709,
+            "p(95)": 20335.169205000002
+        },
+        "http_req_tls_handshaking": {
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0
+        },
+        "vus": {
+            "value": 1,
+            "min": 1,
+            "max": 50
+        },
+        "firebase_auth_duration": {
+            "med": 10,
+            "max": 131,
+            "p(90)": 53.20000000000002,
+            "p(95)": 61.19999999999999,
+            "avg": 20.91,
+            "min": 3
+        },
+        "http_req_failed": {
+            "passes": 0,
+            "fails": 741,
+            "thresholds": {
+                "rate<0.01": false
+            },
+            "value": 0
+        }
+    }
+}

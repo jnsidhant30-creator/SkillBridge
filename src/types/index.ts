@@ -13,3 +13,4 @@ export * from './career';
 export * from './placement';
 export * from './notification';
 export * from './conversation';
+export * from './admin';

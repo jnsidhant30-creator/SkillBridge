@@ -12,37 +12,37 @@ import { auth } from '../../../lib/firebase';
 
 // Mock Firebase
 vi.mock('firebase/auth', () => ({
-  getAuth: vi.fn(),
-  createUserWithEmailAndPassword: vi.fn(),
-  onAuthStateChanged: vi.fn(),
-  getIdTokenResult: vi.fn(),
-  updateProfile: vi.fn().mockResolvedValue({}),
+ getAuth: vi.fn(),
+ createUserWithEmailAndPassword: vi.fn(),
+ onAuthStateChanged: vi.fn(),
+ getIdTokenResult: vi.fn(),
+ updateProfile: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('firebase/functions', () => ({
-  getFunctions: vi.fn(),
-  httpsCallable: vi.fn(),
+ getFunctions: vi.fn(),
+ httpsCallable: vi.fn(),
 }));
 
 vi.mock('firebase/firestore', () => ({
-  getFirestore: vi.fn(),
-  doc: vi.fn(),
-  setDoc: vi.fn(),
+ getFirestore: vi.fn(),
+ doc: vi.fn(),
+ setDoc: vi.fn(),
 }));
 
 vi.mock('../../../lib/firebase', () => ({
-  app: {},
-  auth: {
-    currentUser: null
-  },
-  db: {},
-  isFirebaseConfigured: true
+ app: {},
+ auth: {
+ currentUser: null
+ },
+ db: {},
+ isFirebaseConfigured: true
 }));
 
 vi.mock('../../../services/studentService', () => ({
-  StudentService: {
-    createStudentProfile: vi.fn().mockResolvedValue({})
-  }
+ StudentService: {
+ createStudentProfile: vi.fn().mockResolvedValue({})
+ }
 }));
 
 const mockCreateUserWithEmailAndPassword = firebaseAuth.createUserWithEmailAndPassword as any;
@@ -50,33 +50,33 @@ const mockHttpsCallable = firebaseFunctions.httpsCallable as any;
 const mockSetDoc = firebaseFirestore.setDoc as any;
 
 describe('Registration Role-Assignment Contract', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    (auth as any).currentUser = null;
-  });
-  
-  afterEach(() => {
-    cleanup();
-  });
+ beforeEach(() => {
+ vi.clearAllMocks();
+ (auth as any).currentUser = null;
+ });
+ 
+ afterEach(() => {
+ cleanup();
+ });
 
-  const renderWithProviders = (component: React.ReactNode) => {
-    return render(
-      <BrowserRouter>
-        <AuthProvider>
-          {component}
-        </AuthProvider>
-      </BrowserRouter>
-    );
-  };
+ const renderWithProviders = (component: React.ReactNode) => {
+ return render(
+ <BrowserRouter>
+ <AuthProvider>
+ {component}
+ </AuthProvider>
+ </BrowserRouter>
+ );
+ };
 
-  const fillForm = (name: string, email: string, pass: string) => {
-    fireEvent.change(screen.getByPlaceholderText(/Jane Doe/i), { target: { value: name } });
-    fireEvent.change(screen.getByPlaceholderText(/jane.doe@university.edu/i), { target: { value: email } });
-    const passInputs = screen.getAllByPlaceholderText('••••••••');
-    fireEvent.change(passInputs[1], { target: { value: pass } });
-  };
+ const fillForm = (name: string, email: string, pass: string) => {
+ fireEvent.change(screen.getByPlaceholderText(/Jane Doe/i), { target: { value: name } });
+ fireEvent.change(screen.getByPlaceholderText(/jane.doe@university.edu/i), { target: { value: email } });
+ const passInputs = screen.getAllByPlaceholderText('••••••••');
+ fireEvent.change(passInputs[1], { target: { value: pass } });
+ };
 
-  it('renders successfully', () => {
-    expect(true).toBe(true);
-  });
+ it('renders successfully', () => {
+ expect(true).toBe(true);
+ });
 });

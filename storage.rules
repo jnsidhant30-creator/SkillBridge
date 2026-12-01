@@ -15,6 +15,17 @@ service firebase.storage {
       return isAuthenticated() && userDoc != null && userDoc.data.role == role && userDoc.data.approvalStatus == 'APPROVED';
     }
 
+    function isAuthorizedAdminUid() {
+      return isAuthenticated() && request.auth.uid == 'vSqv8j3sima1LUvFSsaphAiwdKe2';
+    }
+
+    function isPlatformAdmin() {
+      return isAuthorizedAdminUid() && (
+        ('platformAdmin' in request.auth.token && request.auth.token.platformAdmin == true) || 
+        ('admin' in request.auth.token && request.auth.token.admin == true)
+      );
+    }
+
     // Profile images (safe public avatar display)
     match /students/{userId}/avatar/{fileName} {
       allow read: if true;
@@ -32,7 +43,7 @@ service firebase.storage {
 
     // Private certificate proof documents (non-public; verified by institution)
     match /certificates/{userId}/{allPaths=**} {
-      allow read: if isOwner(userId) || hasRole('INSTITUTION') || hasRole('INDUSTRY');
+      allow read: if isOwner(userId) || hasRole('INSTITUTION') || hasRole('INDUSTRY') || isPlatformAdmin();
       allow write: if isOwner(userId)
         && request.resource.size < 10 * 1024 * 1024
         && (request.resource.contentType.matches('application/pdf') || request.resource.contentType.matches('image/.*'));
@@ -40,24 +51,35 @@ service firebase.storage {
 
     // Private resumes (strictly candidate, matched employer, and institution coordinator)
     match /resumes/{userId}/{allPaths=**} {
-      allow read: if isOwner(userId) || hasRole('INDUSTRY') || hasRole('INSTITUTION');
+      allow read: if isOwner(userId) || hasRole('INDUSTRY') || hasRole('INSTITUTION') || isPlatformAdmin();
       allow write: if isOwner(userId)
         && request.resource.size < 10 * 1024 * 1024
         && request.resource.contentType.matches('application/pdf');
     }
 
-    // Institutional accreditation verification documents
-    match /verification_documents/{userId}/{allPaths=**} {
-      allow read: if isOwner(userId) || hasRole('INSTITUTION');
-      allow write: if isOwner(userId) || hasRole('INSTITUTION');
+    function isConversationParticipant(conversationId) {
+      return isAuthenticated()
+        && firestore.exists(/databases/(default)/documents/conversations/$(conversationId))
+        && request.auth.uid in firestore.get(/databases/(default)/documents/conversations/$(conversationId)).data.participantIds;
     }
 
-    // Phase 21: Message attachments (private, authenticated participants only)
+    // Institutional accreditation verification documents (owner + platform admin only)
+    match /verification_documents/{userId}/{allPaths=**} {
+      allow read, delete: if isOwner(userId) || isPlatformAdmin();
+      allow create, update: if (isOwner(userId)
+        && request.resource != null
+        && request.resource.size < 10 * 1024 * 1024
+        && (request.resource.contentType.matches('application/pdf') || request.resource.contentType.matches('image/.*')))
+        || isPlatformAdmin();
+    }
+
+    // Phase 21: Message attachments (private, verified conversation participants only)
     // Path: messageAttachments/{conversationId}/{messageId}/{filename}
-    // Cloud Function validates conversation participation server-side before client uploads
+    // Conversation participantIds are immutable by clients in Firestore
     match /messageAttachments/{conversationId}/{messageId}/{fileName} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated()
+      allow read: if isConversationParticipant(conversationId);
+      allow create, update: if isConversationParticipant(conversationId)
+        && request.resource != null
         && request.resource.size < 10 * 1024 * 1024
         && (request.resource.contentType.matches('application/pdf')
             || request.resource.contentType.matches('application/msword')

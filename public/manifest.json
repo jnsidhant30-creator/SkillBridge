@@ -1,6 +1,6 @@
 {
   "short_name": "SkillBridge",
-  "name": "SkillBridge — Academia–Industry Skill Intelligence",
+  "name": "SkillBridge: Academic and Career Readiness Platform",
   "icons": [
     {
       "src": "/assets/icon-192.png",
@@ -14,8 +14,8 @@
     }
   ],
   "start_url": "/",
-  "background_color": "#0f172a",
-  "theme_color": "#4f46e5",
+  "background_color": "#F8FBFE",
+  "theme_color": "#1457D9",
   "display": "standalone",
   "orientation": "portrait"
 }

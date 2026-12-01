@@ -1,0 +1,197 @@
+{
+    "metrics": {
+        "group_duration": {
+            "avg": 1014.1753356504468,
+            "min": 755.7316,
+            "med": 1015.1675,
+            "max": 1416.0298,
+            "p(90)": 1213.08118,
+            "p(95)": 1240.69495,
+            "p(99)": 1304.2485579999998
+        },
+        "vus_max": {
+            "max": 50,
+            "value": 50,
+            "min": 50
+        },
+        "firestore_read_duration": {
+            "p(99)": 21,
+            "avg": 6.723932472691162,
+            "min": 1,
+            "med": 6,
+            "max": 45,
+            "p(90)": 10,
+            "p(95)": 13.699999999999932
+        },
+        "http_req_failed": {
+            "passes": 0,
+            "fails": 2014,
+            "thresholds": {
+                "rate<0.01": false
+            },
+            "value": 0
+        },
+        "http_req_duration": {
+            "avg": 8.952241112214487,
+            "min": 0.5206,
+            "med": 4.7456499999999995,
+            "max": 259.8695,
+            "p(90)": 9.631520000000002,
+            "p(95)": 15.250374999999993,
+            "p(99)": 174.23744899999969,
+            "thresholds": {
+                "p(95)<2000": false,
+                "p(99)<4000": false
+            }
+        },
+        "http_reqs": {
+            "count": 2014,
+            "rate": 95.63428219683266
+        },
+        "http_req_waiting": {
+            "p(90)": 9.205,
+            "p(95)": 14.717034999999994,
+            "p(99)": 174.23744899999969,
+            "avg": 8.548202532274061,
+            "min": 0.5206,
+            "med": 4.4093,
+            "max": 259.5103
+        },
+        "http_req_receiving": {
+            "max": 7.2565,
+            "p(90)": 0.9259700000000001,
+            "p(95)": 1.01531,
+            "p(99)": 1.5454889999999994,
+            "avg": 0.3354484607745781,
+            "min": 0,
+            "med": 0
+        },
+        "checks": {
+            "passes": 3021,
+            "fails": 0,
+            "value": 1
+        },
+        "iteration_duration": {
+            "med": 1015.68,
+            "max": 1416.0298,
+            "p(90)": 1213.08118,
+            "p(95)": 1240.69495,
+            "p(99)": 1304.3095419999997,
+            "avg": 1014.2830430983121,
+            "min": 755.7316
+        },
+        "iterations": {
+            "count": 1007,
+            "rate": 47.81714109841633
+        },
+        "vus": {
+            "min": 3,
+            "max": 50,
+            "value": 3
+        },
+        "http_req_blocked": {
+            "max": 18.1393,
+            "p(90)": 0,
+            "p(95)": 0.8555999999999799,
+            "p(99)": 14.961267999999997,
+            "avg": 0.40605034756703073,
+            "min": 0,
+            "med": 0
+        },
+        "firebase_auth_duration": {
+            "max": 267,
+            "p(90)": 11,
+            "p(95)": 40.19999999999959,
+            "p(99)": 228.81999999999982,
+            "avg": 12.425024826216484,
+            "min": 0,
+            "med": 4
+        },
+        "http_req_duration{expected_response:true}": {
+            "p(90)": 9.631520000000002,
+            "p(95)": 15.250374999999993,
+            "p(99)": 174.23744899999969,
+            "avg": 8.952241112214487,
+            "min": 0.5206,
+            "med": 4.7456499999999995,
+            "max": 259.8695
+        },
+        "http_req_tls_handshaking": {
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "p(99)": 0,
+            "avg": 0,
+            "min": 0
+        },
+        "data_sent": {
+            "count": 1214442,
+            "rate": 57667.472164690094
+        },
+        "http_req_sending": {
+            "max": 6.3867,
+            "p(90)": 0,
+            "p(95)": 0.53827,
+            "p(99)": 1.012444,
+            "avg": 0.06859011916583914,
+            "min": 0,
+            "med": 0
+        },
+        "firestore_read_success_rate": {
+            "passes": 1007,
+            "fails": 0,
+            "value": 1
+        },
+        "http_req_connecting": {
+            "p(90)": 0,
+            "p(95)": 0,
+            "p(99)": 14.9383,
+            "avg": 0.38440228401191645,
+            "min": 0,
+            "med": 0,
+            "max": 18.1393
+        },
+        "data_received": {
+            "count": 10564437,
+            "rate": 501649.62726348575
+        }
+    },
+    "root_group": {
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {
+            "3_firestore_only": {
+                "name": "3_firestore_only",
+                "path": "::3_firestore_only",
+                "id": "e384f0f2bd535158cac96321d20025b2",
+                "groups": {},
+                "checks": {
+                        "firebase sign-in: status 200": {
+                            "fails": 0,
+                            "name": "firebase sign-in: status 200",
+                            "path": "::3_firestore_only::firebase sign-in: status 200",
+                            "id": "df6a91db4760d712b745af7b1b1fc233",
+                            "passes": 1007
+                        },
+                        "firebase sign-in: has idToken": {
+                            "fails": 0,
+                            "name": "firebase sign-in: has idToken",
+                            "path": "::3_firestore_only::firebase sign-in: has idToken",
+                            "id": "89e9d850763709fa039f78f11d1eb7cd",
+                            "passes": 1007
+                        },
+                        "firestore_isolated_query: status 200": {
+                            "name": "firestore_isolated_query: status 200",
+                            "path": "::3_firestore_only::firestore_isolated_query: status 200",
+                            "id": "fb5e77a5d39fc7758f400252b2e5a9f2",
+                            "passes": 1007,
+                            "fails": 0
+                        }
+                    }
+            }
+        },
+        "checks": {},
+        "name": ""
+    }
+}

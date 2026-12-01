@@ -2,7 +2,7 @@ const admin = require('firebase-admin');
 
 // Initialize Admin SDK (uses Application Default Credentials)
 admin.initializeApp({
-  projectId: 'skillbridge-ff3f4',
+  projectId: process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID,
 });
 
 // UID for student.test@skillbridge.dev (from accounts export)

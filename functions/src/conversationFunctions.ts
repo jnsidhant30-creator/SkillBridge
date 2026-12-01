@@ -7,6 +7,7 @@
  */
 import * as functions from 'firebase-functions';
 import * as admin from 'firebase-admin';
+import { FieldValue } from 'firebase-admin/firestore';
 
 const db = admin.firestore();
 
@@ -242,7 +243,7 @@ export const startConversation = functions.https.onCall(async (data: any, contex
     return { success: true, conversationId: convoId, existing: true };
   }
 
-  const now = admin.firestore.FieldValue.serverTimestamp();
+  const now = FieldValue.serverTimestamp();
   const participantIds = sortedParticipants;
 
   await convoRef.set({
@@ -271,7 +272,7 @@ export const startConversation = functions.https.onCall(async (data: any, contex
     relationshipId,
     participants: participantIds,
     createdBy: callerUid,
-    timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    timestamp: FieldValue.serverTimestamp(),
   });
 
   return { success: true, conversationId: convoId, existing: false };
@@ -360,7 +361,7 @@ export const sendMessage = functions.https.onCall(async (data: any, context: any
 
   // Create message
   const messageId = db.collection('_ids').doc().id;
-  const now = admin.firestore.FieldValue.serverTimestamp();
+  const now = FieldValue.serverTimestamp();
   const messageDoc: any = {
     id: messageId,
     senderId,
@@ -403,7 +404,7 @@ export const sendMessage = functions.https.onCall(async (data: any, context: any
         actionUrl: '',
         isRead: false,
         read: false,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        createdAt: FieldValue.serverTimestamp(),
       }, { merge: true });
     } catch (notifErr) {
       console.warn('[sendMessage] Notification dispatch notice:', notifErr);
@@ -440,7 +441,7 @@ export const markConversationRead = functions.https.onCall(async (data: any, con
 
   // Update per-participant read state timestamp
   await convoRef.update({
-    [`readState.${uid}`]: admin.firestore.FieldValue.serverTimestamp(),
+    [`readState.${uid}`]: FieldValue.serverTimestamp(),
   });
 
   return { success: true };
@@ -583,7 +584,7 @@ export const reportMessage = functions.https.onCall(async (data: any, context: a
     messageId,
     reason: reason.trim().slice(0, 1000),
     status: 'PENDING',
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   }, { merge: true });
 
   // Audit log
@@ -592,7 +593,7 @@ export const reportMessage = functions.https.onCall(async (data: any, context: a
     conversationId,
     messageId,
     reporterId,
-    timestamp: admin.firestore.FieldValue.serverTimestamp(),
+    timestamp: FieldValue.serverTimestamp(),
   });
 
   return { success: true, reportId };

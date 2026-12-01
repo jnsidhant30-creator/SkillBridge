@@ -7,10 +7,10 @@ import { UserRole } from '../types/user';
 
 export const SecurityAudit = {
   /**
-   * Verify whether a role is valid and within the strict 3-role model.
+   * Verify whether a role is valid and within the canonical 4-role model.
    */
   isValidRole(role: string): role is UserRole {
-    return role === 'STUDENT' || role === 'INDUSTRY' || role === 'INSTITUTION';
+    return role === 'STUDENT' || role === 'INDUSTRY' || role === 'INSTITUTION' || role === 'ADMIN';
   },
 
   /**

@@ -10,6 +10,7 @@ exports.reportMessage = exports.getMessages = exports.listConversations = export
  */
 const functions = require("firebase-functions");
 const admin = require("firebase-admin");
+const firestore_1 = require("firebase-admin/firestore");
 const db = admin.firestore();
 const VALID_CONVERSATION_TYPES = [
     'MENTORSHIP', 'APPLICATION', 'RECRUITMENT', 'FACULTY_COLLABORATION',
@@ -174,7 +175,7 @@ exports.startConversation = functions.https.onCall(async (data, context) => {
     if (existingSnap.exists) {
         return { success: true, conversationId: convoId, existing: true };
     }
-    const now = admin.firestore.FieldValue.serverTimestamp();
+    const now = firestore_1.FieldValue.serverTimestamp();
     const participantIds = sortedParticipants;
     await convoRef.set({
         id: convoId,
@@ -201,7 +202,7 @@ exports.startConversation = functions.https.onCall(async (data, context) => {
         relationshipId,
         participants: participantIds,
         createdBy: callerUid,
-        timestamp: admin.firestore.FieldValue.serverTimestamp(),
+        timestamp: firestore_1.FieldValue.serverTimestamp(),
     });
     return { success: true, conversationId: convoId, existing: false };
 });
@@ -269,7 +270,7 @@ exports.sendMessage = functions.https.onCall(async (data, context) => {
     }
     // Create message
     const messageId = db.collection('_ids').doc().id;
-    const now = admin.firestore.FieldValue.serverTimestamp();
+    const now = firestore_1.FieldValue.serverTimestamp();
     const messageDoc = {
         id: messageId,
         senderId,
@@ -309,7 +310,7 @@ exports.sendMessage = functions.https.onCall(async (data, context) => {
                 actionUrl: '',
                 isRead: false,
                 read: false,
-                createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                createdAt: firestore_1.FieldValue.serverTimestamp(),
             }, { merge: true });
         }
         catch (notifErr) {
@@ -341,7 +342,7 @@ exports.markConversationRead = functions.https.onCall(async (data, context) => {
     }
     // Update per-participant read state timestamp
     await convoRef.update({
-        [`readState.${uid}`]: admin.firestore.FieldValue.serverTimestamp(),
+        [`readState.${uid}`]: firestore_1.FieldValue.serverTimestamp(),
     });
     return { success: true };
 });
@@ -461,7 +462,7 @@ exports.reportMessage = functions.https.onCall(async (data, context) => {
         messageId,
         reason: reason.trim().slice(0, 1000),
         status: 'PENDING',
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        createdAt: firestore_1.FieldValue.serverTimestamp(),
     }, { merge: true });
     // Audit log
     await db.collection('auditLogs').add({
@@ -469,7 +470,7 @@ exports.reportMessage = functions.https.onCall(async (data, context) => {
         conversationId,
         messageId,
         reporterId,
-        timestamp: admin.firestore.FieldValue.serverTimestamp(),
+        timestamp: firestore_1.FieldValue.serverTimestamp(),
     });
     return { success: true, reportId };
 });

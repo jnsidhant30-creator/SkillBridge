@@ -1,0 +1,425 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // =========================================================================
+    // CORE AUTHENTICATION HELPERS
+    // =========================================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    function getUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    
+    function getUserRole() {
+      return getUserDoc().data.role;
+    }
+    
+    function isPlatformAdmin() {
+      return isAuthenticated() && request.auth.token.platformAdmin == true;
+    }
+    
+    function getInstitutionId() {
+      return getUserDoc().data.get('institutionId', request.auth.uid);
+    }
+    
+    // =========================================================================
+    // SKILLBRIDGE USERS COLLECTION
+    // =========================================================================
+    
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      
+      // Orphan recovery & Registration
+      allow create: if isOwner(userId) && (
+        (request.resource.data.role == 'STUDENT' && request.resource.data.approvalStatus == 'APPROVED' && !('admin' in request.resource.data) && !('platformAdmin' in request.resource.data))
+        ||
+        (request.resource.data.role == 'INSTITUTION' 
+         && request.resource.data.accountType == 'MENTOR'
+         && request.resource.data.approvalStatus == 'APPROVED'
+         && 'inviteId' in request.resource.data
+         && getAfter(/databases/$(database)/documents/mentorInvites/$(request.resource.data.inviteId)).data.status == 'CLAIMED'
+         && get(/databases/$(database)/documents/mentorInvites/$(request.resource.data.inviteId)).data.status == 'PENDING'
+         && request.resource.data.institutionId == get(/databases/$(database)/documents/mentorInvites/$(request.resource.data.inviteId)).data.institutionId
+         && timestamp(get(/databases/$(database)/documents/mentorInvites/$(request.resource.data.inviteId)).data.expiresAt) > request.time
+         && !('admin' in request.resource.data) && !('platformAdmin' in request.resource.data))
+      );
+                    
+      // Updates must not escalate privileges or change roles
+      allow update: if (isOwner(userId)
+                        && request.resource.data.role == resource.data.role
+                        && request.resource.data.get('accountType', resource.data.get('accountType', '')) == resource.data.get('accountType', '')
+                        && request.resource.data.get('institutionId', resource.data.get('institutionId', '')) == resource.data.get('institutionId', '')
+                        && request.resource.data.get('admin', false) == resource.data.get('admin', false)
+                        && request.resource.data.get('platformAdmin', false) == resource.data.get('platformAdmin', false)
+                        && request.resource.data.get('approvalStatus', 'PENDING') == resource.data.get('approvalStatus', 'PENDING'))
+                    || isPlatformAdmin();
+                    
+      allow delete: if isPlatformAdmin();
+    }
+
+    // =========================================================================
+    // ROLE PROFILE COLLECTIONS
+    // =========================================================================
+    
+    match /students/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isOwner(userId) && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'STUDENT' && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.approvalStatus == 'APPROVED';
+      allow update: if isOwner(userId) && getUserRole() == 'STUDENT';
+      allow delete: if isPlatformAdmin();
+    }
+    
+    match /industries/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isOwner(userId) && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'INDUSTRY';
+      allow update: if isOwner(userId) && getUserRole() == 'INDUSTRY';
+      allow delete: if isPlatformAdmin();
+    }
+    
+    match /institutions/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isOwner(userId) && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'INSTITUTION';
+      allow update: if isOwner(userId) && getUserRole() == 'INSTITUTION';
+      allow delete: if isPlatformAdmin();
+    }
+
+    match /institutionMentors/{mentorUid} {
+      allow read: if isAuthenticated() && (
+        isOwner(mentorUid) ||
+        getUserRole() == 'STUDENT' ||
+        (getUserRole() == 'INSTITUTION' && getUserDoc().data.get('accountType', 'INSTITUTION_ADMIN') == 'INSTITUTION_ADMIN' && resource.data.institutionId == getInstitutionId()) ||
+        isPlatformAdmin()
+      );
+      
+      allow create: if isOwner(mentorUid) 
+                    && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'INSTITUTION'
+                    && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountType == 'MENTOR'
+                    && request.resource.data.mentorId == mentorUid
+                    && request.resource.data.institutionId == getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.institutionId;
+
+      allow update: if (
+                      (isOwner(mentorUid) && request.resource.data.status == resource.data.status) ||
+                      (getUserRole() == 'INSTITUTION' && getUserDoc().data.get('accountType', 'INSTITUTION_ADMIN') == 'INSTITUTION_ADMIN' && resource.data.institutionId == getInstitutionId()) ||
+                      isPlatformAdmin()
+                    )
+                    && request.resource.data.mentorId == resource.data.mentorId
+                    && request.resource.data.institutionId == resource.data.institutionId;
+                    
+      allow delete: if isPlatformAdmin() || (getUserRole() == 'INSTITUTION' && getUserDoc().data.get('accountType', 'INSTITUTION_ADMIN') == 'INSTITUTION_ADMIN' && resource.data.institutionId == getInstitutionId());
+    }
+
+    match /mentorInvites/{inviteId} {
+      allow get: if isAuthenticated() && resource.data.status == 'PENDING';
+      allow read: if isAuthenticated() && (
+        (getUserRole() == 'INSTITUTION' && getUserDoc().data.get('accountType', 'INSTITUTION_ADMIN') == 'INSTITUTION_ADMIN' && resource.data.institutionId == getInstitutionId()) ||
+        isPlatformAdmin()
+      );
+      
+      allow create: if isAuthenticated() 
+                    && getUserRole() == 'INSTITUTION' 
+                    && getUserDoc().data.get('accountType', 'INSTITUTION_ADMIN') == 'INSTITUTION_ADMIN'
+                    && request.resource.data.institutionId == getInstitutionId()
+                    && request.resource.data.status == 'PENDING'
+                    && request.resource.data.createdBy == request.auth.uid;
+                    
+      allow update: if isAuthenticated() && (
+        (request.resource.data.status == 'CLAIMED' 
+         && resource.data.status == 'PENDING'
+         && request.resource.data.claimedBy == request.auth.uid
+         && request.resource.data.institutionId == resource.data.institutionId
+         && request.resource.data.createdBy == resource.data.createdBy
+         && request.resource.data.inviteTokenHash == resource.data.inviteTokenHash
+         && timestamp(resource.data.expiresAt) > request.time
+         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'INSTITUTION'
+         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountType == 'MENTOR'
+         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.institutionId == resource.data.institutionId)
+        ||
+        (getUserRole() == 'INSTITUTION' && getUserDoc().data.get('accountType', 'INSTITUTION_ADMIN') == 'INSTITUTION_ADMIN' && resource.data.institutionId == getInstitutionId() && request.resource.data.institutionId == resource.data.institutionId && request.resource.data.status in ['REVOKED', 'PENDING'] && request.resource.data.get('claimedBy', '') == resource.data.get('claimedBy', ''))
+        || isPlatformAdmin()
+      );
+    }
+
+    // =========================================================================
+    // INSTITUTIONS DIRECTORY (AICTE / AISHE CANONICAL MASTER LIST)
+    // =========================================================================
+    
+    match /institutionsDirectory/{directoryId} {
+      allow read: if isAuthenticated();
+      allow write: if isPlatformAdmin();
+    }
+
+    // =========================================================================
+    // UNIVERSITY DIRECTORY
+    // =========================================================================
+    
+    match /universityDirectory/{universityId} {
+      allow read: if isAuthenticated();
+      allow write: if isPlatformAdmin();
+    }
+
+    // =========================================================================
+    // OPPORTUNITIES
+    // =========================================================================
+    
+    match /opportunities/{opportunityId} {
+      // Anyone authenticated can read published, or the industry owner, or an admin
+      allow read: if isAuthenticated() && (
+                    resource.data.status == 'PUBLISHED' || 
+                    resource.data.industryId == request.auth.uid || 
+                    isPlatformAdmin()
+                  );
+                  
+      // Only the industry owner can create/update
+      allow create: if isAuthenticated() 
+                    && getUserRole() == 'INDUSTRY' 
+                    && request.resource.data.industryId == request.auth.uid;
+                    
+      allow update: if isAuthenticated() 
+                    && (
+                      (resource.data.industryId == request.auth.uid && request.resource.data.industryId == request.auth.uid)
+                      || isPlatformAdmin()
+                    );
+      allow delete: if isAuthenticated() 
+                    && (resource.data.industryId == request.auth.uid || isPlatformAdmin());
+    }
+
+    // =========================================================================
+    // APPLICATIONS
+    // =========================================================================
+    
+    match /applications/{applicationId} {
+      // Student owner or Industry owner can read
+      allow read: if isAuthenticated() && (
+                    resource.data.studentId == request.auth.uid ||
+                    resource.data.industryId == request.auth.uid ||
+                    isPlatformAdmin()
+                  );
+                  
+      // Students apply
+      allow create: if isAuthenticated() 
+                    && getUserRole() == 'STUDENT' 
+                    && request.resource.data.studentId == request.auth.uid
+                    && request.resource.data.status == 'APPLIED';
+                    
+      // Student can withdraw, Industry can update status
+      allow update: if isAuthenticated() && (
+                      (resource.data.studentId == request.auth.uid 
+                       && request.resource.data.studentId == resource.data.studentId
+                       && request.resource.data.opportunityId == resource.data.opportunityId
+                       && request.resource.data.industryId == resource.data.industryId
+                       && (request.resource.data.status == resource.data.status || request.resource.data.status == 'WITHDRAWN'))
+                      ||
+                      (resource.data.industryId == request.auth.uid
+                       && request.resource.data.studentId == resource.data.studentId
+                       && request.resource.data.opportunityId == resource.data.opportunityId
+                       && request.resource.data.industryId == resource.data.industryId)
+                      ||
+                      isPlatformAdmin()
+                    );
+                    
+      allow delete: if isPlatformAdmin();
+    }
+
+    // =========================================================================
+    // ASSESSMENTS & RESULTS
+    // =========================================================================
+    
+    match /assessments/{assessmentId} {
+      allow read: if isAuthenticated();
+      allow write: if isPlatformAdmin();
+    }
+    
+    match /assessmentResults/{resultId} {
+      allow read: if isAuthenticated() && (
+                    resource.data.studentId == request.auth.uid ||
+                    isPlatformAdmin()
+                  );
+      allow create: if isAuthenticated() && request.resource.data.studentId == request.auth.uid;
+      allow update, delete: if isPlatformAdmin();
+    }
+
+    // =========================================================================
+    // CONVERSATIONS & MESSAGING
+    // =========================================================================
+    
+    match /conversations/{conversationId} {
+      allow read, update: if isAuthenticated() && request.auth.uid in resource.data.participantIds;
+      allow create: if isAuthenticated() && request.auth.uid in request.resource.data.participantIds;
+      
+      match /messages/{messageId} {
+        allow read: if isAuthenticated() && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+        allow create: if isAuthenticated() && request.resource.data.senderId == request.auth.uid;
+      }
+    }
+
+    // =========================================================================
+    // OTHER COLLECTIONS (Restricted to Owner/Admin)
+    // =========================================================================
+    
+    match /certifications/{certId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.studentId == request.auth.uid;
+      allow update: if isAuthenticated() && resource.data.studentId == request.auth.uid && request.resource.data.studentId == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.studentId == request.auth.uid;
+    }
+    
+    match /publicPassports/{passportId} {
+      allow read: if resource == null || resource.data.isPublic == true || (isAuthenticated() && request.auth.uid == passportId);
+      allow write: if isAuthenticated() && request.auth.uid == passportId && request.resource.data.studentId == passportId;
+    }
+    
+    match /learningResources/{resourceId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && getUserRole() == 'INSTITUTION';
+      allow delete: if isPlatformAdmin();
+    }
+    
+    match /learningProgress/{progressId} {
+      allow read: if isAuthenticated() && (resource.data.studentId == request.auth.uid || isPlatformAdmin());
+      
+      allow create: if isAuthenticated() 
+                    && request.resource.data.studentId == request.auth.uid
+                    && request.resource.data.status in ['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED']
+                    && !('role' in request.resource.data)
+                    && !('approvalStatus' in request.resource.data)
+                    && !('platformAdmin' in request.resource.data)
+                    && !('admin' in request.resource.data);
+                    
+      allow update: if isAuthenticated() 
+                    && resource.data.studentId == request.auth.uid
+                    && request.resource.data.studentId == request.auth.uid
+                    && request.resource.data.resourceId == resource.data.resourceId
+                    && request.resource.data.createdAt == resource.data.createdAt
+                    && request.resource.data.status in ['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED']
+                    && !('role' in request.resource.data)
+                    && !('approvalStatus' in request.resource.data)
+                    && !('platformAdmin' in request.resource.data)
+                    && !('admin' in request.resource.data);
+                    
+      allow delete: if isAuthenticated() && resource.data.studentId == request.auth.uid;
+    }
+    
+    match /mentorshipRequests/{requestId} {
+      allow read: if isAuthenticated() && (resource.data.studentId == request.auth.uid || resource.data.get('industryId', '') == request.auth.uid || resource.data.get('mentorId', '') == request.auth.uid);
+      
+      allow create: if isAuthenticated() 
+                    && request.resource.data.studentId == request.auth.uid
+                    && (
+                      (request.resource.data.get('mentorType', 'INDUSTRY') == 'INDUSTRY' && exists(/databases/$(database)/documents/industries/$(request.resource.data.get('industryId', request.resource.data.get('mentorId', '')))))
+                      ||
+                      (request.resource.data.get('mentorType', '') == 'INSTITUTION_MENTOR' && exists(/databases/$(database)/documents/institutionMentors/$(request.resource.data.mentorId)))
+                    );
+                    
+      allow update: if isAuthenticated() 
+                    && (resource.data.studentId == request.auth.uid || resource.data.get('industryId', '') == request.auth.uid || resource.data.get('mentorId', '') == request.auth.uid)
+                    && request.resource.data.studentId == resource.data.studentId
+                    && request.resource.data.get('industryId', '') == resource.data.get('industryId', '')
+                    && request.resource.data.get('mentorId', '') == resource.data.get('mentorId', '')
+                    && request.resource.data.get('mentorType', '') == resource.data.get('mentorType', '')
+                    && request.resource.data.get('institutionId', '') == resource.data.get('institutionId', '');
+                    
+      allow delete: if isAuthenticated() && resource.data.studentId == request.auth.uid;
+    }
+    
+    match /mentorshipWorkspaces/{workspaceId} {
+      allow read: if isAuthenticated() && (resource.data.studentId == request.auth.uid || resource.data.mentorId == request.auth.uid);
+      
+      allow create: if isAuthenticated()
+                    && (request.resource.data.studentId == request.auth.uid || request.resource.data.mentorId == request.auth.uid)
+                    && exists(/databases/$(database)/documents/mentorshipRequests/$(workspaceId))
+                    && get(/databases/$(database)/documents/mentorshipRequests/$(workspaceId)).data.studentId == request.resource.data.studentId
+                    && get(/databases/$(database)/documents/mentorshipRequests/$(workspaceId)).data.mentorId == request.resource.data.mentorId
+                    && get(/databases/$(database)/documents/mentorshipRequests/$(workspaceId)).data.status == 'ACCEPTED';
+                    
+      allow update: if isAuthenticated()
+                    && (resource.data.studentId == request.auth.uid || resource.data.mentorId == request.auth.uid)
+                    && request.resource.data.studentId == resource.data.studentId
+                    && request.resource.data.mentorId == resource.data.mentorId
+                    && request.resource.data.mentorshipId == resource.data.mentorshipId;
+                    
+      match /goals/{goalId} {
+        allow read, delete: if isAuthenticated() && (get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.studentId == request.auth.uid || get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.mentorId == request.auth.uid);
+        allow create, update: if isAuthenticated() && (get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.studentId == request.auth.uid || get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.mentorId == request.auth.uid) && request.resource.data.mentorshipId == workspaceId;
+      }
+      
+      match /actionItems/{itemId} {
+        allow read, delete: if isAuthenticated() && (get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.studentId == request.auth.uid || get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.mentorId == request.auth.uid);
+        allow create, update: if isAuthenticated() && (get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.studentId == request.auth.uid || get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.mentorId == request.auth.uid) && request.resource.data.mentorshipId == workspaceId;
+      }
+      
+      match /milestones/{milestoneId} {
+        allow read, delete: if isAuthenticated() && (get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.studentId == request.auth.uid || get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.mentorId == request.auth.uid);
+        allow create, update: if isAuthenticated() && (get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.studentId == request.auth.uid || get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.mentorId == request.auth.uid) && request.resource.data.mentorshipId == workspaceId;
+      }
+      
+      match /notes/{noteId} {
+        allow read, delete: if isAuthenticated() && (get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.studentId == request.auth.uid || get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.mentorId == request.auth.uid);
+        allow create, update: if isAuthenticated() && (get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.studentId == request.auth.uid || get(/databases/$(database)/documents/mentorshipWorkspaces/$(workspaceId)).data.mentorId == request.auth.uid) && request.resource.data.mentorshipId == workspaceId;
+      }
+    }
+    
+          match /mentorshipSessions/{sessionId} {
+        allow read: if isAuthenticated() && (resource.data.studentId == request.auth.uid || resource.data.mentorId == request.auth.uid);
+        allow create: if isAuthenticated() 
+                      && (request.resource.data.studentId == request.auth.uid || request.resource.data.mentorId == request.auth.uid)
+                      && exists(/databases/$(database)/documents/mentorshipRequests/$(request.resource.data.mentorshipId))
+                      && get(/databases/$(database)/documents/mentorshipRequests/$(request.resource.data.mentorshipId)).data.status == 'ACCEPTED'
+                      && get(/databases/$(database)/documents/mentorshipRequests/$(request.resource.data.mentorshipId)).data.studentId == request.resource.data.studentId
+                      && get(/databases/$(database)/documents/mentorshipRequests/$(request.resource.data.mentorshipId)).data.mentorId == request.resource.data.mentorId
+                      && request.resource.data.createdBy == request.auth.uid;
+        allow update: if isAuthenticated()
+                      && (resource.data.studentId == request.auth.uid || resource.data.mentorId == request.auth.uid)
+                      && request.resource.data.mentorshipId == resource.data.mentorshipId
+                      && request.resource.data.studentId == resource.data.studentId
+                      && request.resource.data.mentorId == resource.data.mentorId
+                      && request.resource.data.institutionId == resource.data.institutionId
+                      && request.resource.data.createdBy == resource.data.createdBy;
+      }
+
+      match /mentorshipConversations/{mentorshipId} {
+        allow read: if isAuthenticated() && (resource.data.studentId == request.auth.uid || resource.data.mentorId == request.auth.uid);
+        allow create: if isAuthenticated()
+                      && (request.resource.data.studentId == request.auth.uid || request.resource.data.mentorId == request.auth.uid)
+                      && exists(/databases/$(database)/documents/mentorshipRequests/$(mentorshipId))
+                      && get(/databases/$(database)/documents/mentorshipRequests/$(mentorshipId)).data.status == 'ACCEPTED'
+                      && get(/databases/$(database)/documents/mentorshipRequests/$(mentorshipId)).data.studentId == request.resource.data.studentId
+                      && get(/databases/$(database)/documents/mentorshipRequests/$(mentorshipId)).data.mentorId == request.resource.data.mentorId;
+        allow update: if isAuthenticated()
+                      && (resource.data.studentId == request.auth.uid || resource.data.mentorId == request.auth.uid)
+                      && request.resource.data.mentorshipId == resource.data.mentorshipId
+                      && request.resource.data.studentId == resource.data.studentId
+                      && request.resource.data.mentorId == resource.data.mentorId;
+
+        match /messages/{messageId} {
+          allow read: if isAuthenticated() && (get(/databases/$(database)/documents/mentorshipConversations/$(mentorshipId)).data.studentId == request.auth.uid || get(/databases/$(database)/documents/mentorshipConversations/$(mentorshipId)).data.mentorId == request.auth.uid);
+          allow create: if isAuthenticated() 
+                        && request.resource.data.senderId == request.auth.uid
+                        && request.resource.data.mentorshipId == mentorshipId
+                        && (get(/databases/$(database)/documents/mentorshipConversations/$(mentorshipId)).data.studentId == request.auth.uid || get(/databases/$(database)/documents/mentorshipConversations/$(mentorshipId)).data.mentorId == request.auth.uid)
+                        && (request.resource.data.receiverId == get(/databases/$(database)/documents/mentorshipConversations/$(mentorshipId)).data.studentId || request.resource.data.receiverId == get(/databases/$(database)/documents/mentorshipConversations/$(mentorshipId)).data.mentorId)
+                        && request.resource.data.receiverId != request.auth.uid;
+        }
+      }
+
+      match /notifications/{notificationId} {
+        allow read: if isAuthenticated() && resource.data.recipientId == request.auth.uid;
+        allow update: if isAuthenticated() && resource.data.recipientId == request.auth.uid
+                      && request.resource.data.recipientId == resource.data.recipientId;
+        allow create: if isAuthenticated();
+      }
+      
+      match /{document=**} {
+      // Default deny for anything not explicitly matched above
+      allow read, write: if false;
+    }
+  }
+}
+
+

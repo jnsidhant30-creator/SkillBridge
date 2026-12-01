@@ -122,28 +122,27 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
   }, [analysis]);
 
   return (
-    <div className="space-y-8 pb-12" id="student-career-dashboard">
-      {/* 1. Header / Context Banner */}
-      <div className="bg-slate-900 text-white rounded-2xl p-6 sm:p-8 shadow-sm border border-slate-800">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+    <div className="space-y-4 pb-6" id="student-career-dashboard">
+      {/* 1. Header / Context Card */}
+      <div className="bg-white text-[#15243D] rounded-lg p-5 border border-[#DBE8F7] shadow-2xs">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-              <Compass className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Career Guidance & Alignment</span>
+            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md text-xs font-semibold bg-[#EFF6FF] text-[#1457D9] border border-[#DBE8F7]">
+              <Compass className="w-3.5 h-3.5 text-[#1457D9]" />
+              <span>Career Roadmap &amp; Targets</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-              Personalized Career Target Discovery
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#15243D]">
+              Career Target Discovery
             </h1>
-            <p className="text-sm sm:text-base text-slate-300 max-w-2xl leading-relaxed">
-              Explore industry career targets, evaluate your verified skill coverage against factual
-              hiring benchmarks, and identify high-impact learning paths and matching opportunities.
+            <p className="text-xs sm:text-sm text-[#52627A] max-w-2xl leading-relaxed">
+              Explore career targets, measure your current skill coverage against role expectations, and find focused learning paths.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 bg-slate-800/80 p-3 rounded-xl border border-slate-700/60">
-            <div className="text-right pr-3 border-r border-slate-700">
-              <p className="text-xs text-slate-400">Selected Targets</p>
-              <p className="text-lg font-bold text-white">
+          <div className="flex flex-wrap items-center gap-3 bg-[#F8FBFE] p-3 rounded-lg border border-[#DBE8F7]">
+            <div className="text-right pr-3 border-r border-[#DBE8F7]">
+              <p className="text-xs text-[#52627A]">Selected Targets</p>
+              <p className="text-lg font-bold text-[#15243D] tabular-nums">
                 {preferences.selectedTargetIds.length}
               </p>
             </div>
@@ -151,16 +150,15 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
               id="btn-toggle-comparison"
               onClick={() => setIsComparing(!isComparing)}
               disabled={preferences.selectedTargetIds.length < 2}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition ${
-                isComparing
-                  ? 'bg-indigo-600 text-white shadow-sm'
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors ${isComparing
+                  ? 'bg-[#1457D9] text-white'
                   : preferences.selectedTargetIds.length < 2
-                  ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/50'
-                  : 'bg-slate-700 hover:bg-slate-600 text-slate-200 border border-slate-600'
-              }`}
+                    ? 'bg-[#F1F6FC] text-[#8D9CAE] cursor-not-allowed border border-[#DBE8F7]'
+                    : 'bg-white hover:bg-[#F1F6FC] text-[#15243D] border border-[#DBE8F7] cursor-pointer'
+                }`}
               title={
                 preferences.selectedTargetIds.length < 2
-                  ? 'Select at least 2 career targets to enable factual side-by-side comparison'
+                  ? 'Select at least 2 career targets to enable side-by-side comparison'
                   : 'Compare your selected career paths'
               }
             >
@@ -175,81 +173,80 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
       {isComparing && comparisonAnalyses.length >= 2 && (
         <div
           id="career-comparison-matrix"
-          className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-6"
+          className="bg-white rounded-lg border border-[#DBE8F7] shadow-2xs p-4 sm:p-4.5 space-y-4"
         >
-          <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+          <div className="flex items-center justify-between border-b border-[#DBE8F7] pb-4">
             <div>
-              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                <Layers className="w-5 h-5 text-indigo-600" />
+              <h2 className="text-lg font-bold text-[#15243D] flex items-center gap-2">
+                <Layers className="w-5 h-5 text-[#1457D9]" />
                 <span>Career Targets Factual Comparison</span>
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-[#52627A] mt-0.5">
                 Objective comparison based strictly on current student skill coverage. No arbitrary rankings.
               </p>
             </div>
             <button
               onClick={() => setIsComparing(false)}
-              className="text-xs text-slate-500 hover:text-slate-800 font-medium"
+              className="text-xs text-[#52627A] hover:text-[#15243D] font-medium"
             >
               Dismiss Matrix
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {comparisonAnalyses.map((item) => (
               <div
                 key={item.careerTargetId}
-                className={`p-5 rounded-xl border transition ${
-                  item.careerTargetId === selectedTargetId
-                    ? 'border-indigo-500 bg-indigo-50/20 ring-1 ring-indigo-500'
-                    : 'border-slate-200 bg-slate-50/50'
-                }`}
+                className={`p-5 rounded-lg border transition ${item.careerTargetId === selectedTargetId
+                    ? 'border-[#1457D9] bg-[#EAF4FF]/20 ring-1 ring-[#1457D9]'
+                    : 'border-[#DBE8F7] bg-[#F8FBFE]/50'
+                  }`}
               >
                 <div className="flex items-start justify-between gap-2 mb-3">
-                  <h3 className="font-bold text-slate-900 text-base">{item.careerTitle}</h3>
+                  <h3 className="font-bold text-[#15243D] text-base">{item.careerTitle}</h3>
                   <button
                     onClick={() => setSelectedTargetId(item.careerTargetId)}
-                    className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
+                    className="text-xs font-semibold text-[#1457D9] hover:text-[#1457D9]"
                   >
                     View Details
                   </button>
                 </div>
 
-                <div className="space-y-3 text-xs text-slate-600">
-                  <div className="flex justify-between py-1.5 border-b border-slate-200/60">
-                    <span className="text-slate-500">Current Skill Coverage</span>
-                    <span className="font-bold text-slate-900">
+                <div className="space-y-3 text-xs text-[#52627A]">
+                  <div className="flex justify-between py-1.5 border-b border-[#DBE8F7]/60">
+                    <span className="text-[#52627A]">Current Skill Coverage</span>
+                    <span className="font-bold text-[#15243D]">
                       {item.readinessSummary.skillCoveragePercentage}%
                     </span>
                   </div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-200/60">
-                    <span className="text-slate-500">Strong Skills</span>
+                  <div className="flex justify-between py-1.5 border-b border-[#DBE8F7]/60">
+                    <span className="text-[#52627A]">Strong Skills</span>
                     <span className="font-bold text-emerald-600">
                       {item.readinessSummary.strongCount} /{' '}
                       {item.readinessSummary.totalRequiredSkills}
                     </span>
                   </div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-200/60">
-                    <span className="text-slate-500">Needs Improvement</span>
+                  <div className="flex justify-between py-1.5 border-b border-[#DBE8F7]/60">
+                    <span className="text-[#52627A]">Needs Improvement</span>
                     <span className="font-bold text-amber-600">
                       {item.readinessSummary.improvementCount}
                     </span>
                   </div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-200/60">
-                    <span className="text-slate-500">Major Gaps</span>
+                  <div className="flex justify-between py-1.5 border-b border-[#DBE8F7]/60">
+                    <span className="text-[#52627A]">Major Gaps</span>
                     <span className="font-bold text-rose-600">
                       {item.readinessSummary.majorGapCount}
                     </span>
                   </div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-200/60">
-                    <span className="text-slate-500">Learning Resources</span>
-                    <span className="font-semibold text-slate-800">
+                  <div className="flex justify-between py-1.5 border-b border-[#DBE8F7]/60">
+                    <span className="text-[#52627A]">Learning Resources</span>
+                    <span className="font-semibold text-[#15243D]">
                       {item.readinessSummary.availableLearningResourcesCount} available
                     </span>
                   </div>
                   <div className="flex justify-between py-1.5">
-                    <span className="text-slate-500">Matching Opportunities</span>
-                    <span className="font-semibold text-indigo-700">
+                    <span className="text-[#52627A]">Matching Opportunities</span>
+                    <span className="font-semibold text-[#1457D9]">
                       {item.readinessSummary.matchingOpportunitiesCount} published
                     </span>
                   </div>
@@ -264,37 +261,35 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
       <div className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-              <Compass className="w-5 h-5 text-indigo-600" />
+            <h2 className="text-lg font-bold text-[#15243D] flex items-center gap-2">
+              <Compass className="w-5 h-5 text-[#1457D9]" />
               <span>Available Career Targets</span>
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-[#52627A]">
               Select one or multiple targets to track your personal skill alignment.
             </p>
           </div>
 
           <div className="flex items-center gap-3">
             {/* Filter Pill */}
-            <div className="flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
+            <div className="flex bg-slate-100 p-0.5 rounded-lg border border-[#DBE8F7] text-xs">
               <button
                 id="filter-targets-all"
                 onClick={() => setFilterTrack('ALL')}
-                className={`px-3 py-1.5 rounded-md font-medium transition ${
-                  filterTrack === 'ALL'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                className={`px-3 py-1.5 rounded-md font-medium transition ${filterTrack === 'ALL'
+                    ? 'bg-white text-[#15243D] shadow-xs'
+                    : 'text-[#52627A] hover:text-[#15243D]'
+                  }`}
               >
                 All Targets ({allTargets.length})
               </button>
               <button
                 id="filter-targets-exploring"
                 onClick={() => setFilterTrack('EXPLORING')}
-                className={`px-3 py-1.5 rounded-md font-medium transition ${
-                  filterTrack === 'EXPLORING'
-                    ? 'bg-white text-indigo-600 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                className={`px-3 py-1.5 rounded-md font-medium transition ${filterTrack === 'EXPLORING'
+                    ? 'bg-white text-[#1457D9] shadow-xs'
+                    : 'text-[#52627A] hover:text-[#15243D]'
+                  }`}
               >
                 Selected ({preferences.selectedTargetIds.length})
               </button>
@@ -302,14 +297,14 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
 
             {/* Search Input */}
             <div className="relative w-48 sm:w-64">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <Search className="w-4 h-4 text-[#52627A] absolute left-3 top-2.5" />
               <input
                 id="input-career-search"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search targets or skills..."
-                className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-[#DBE8F7] text-xs text-[#15243D] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1457D9]/20 focus:border-[#1457D9]"
               />
             </div>
           </div>
@@ -317,10 +312,10 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
 
         {/* Career Targets Horizontal Grid / Cards */}
         {filteredTargets.length === 0 ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-500 text-sm">
-            <Compass className="w-8 h-8 mx-auto text-slate-400 mb-2" />
-            <p className="font-semibold text-slate-700">No career targets are currently available.</p>
-            <p className="text-xs text-slate-500 mt-1">
+          <div className="bg-white rounded-lg border border-[#DBE8F7] p-8 text-center text-[#52627A] text-sm">
+            <Compass className="w-8 h-8 mx-auto text-[#52627A] mb-2" />
+            <p className="font-semibold text-[#15243D]">No career targets are currently available.</p>
+            <p className="text-xs text-[#52627A] mt-1">
               Try adjusting your search query or filter criteria.
             </p>
           </div>
@@ -335,15 +330,14 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
                   key={target.id}
                   id={`career-target-card-${target.id}`}
                   onClick={() => setSelectedTargetId(target.id)}
-                  className={`p-4 rounded-xl border cursor-pointer transition flex flex-col justify-between ${
-                    isActive
-                      ? 'border-indigo-600 bg-white ring-2 ring-indigo-500/20 shadow-xs'
-                      : 'border-slate-200 bg-white hover:border-slate-300 hover:shadow-xs'
-                  }`}
+                  className={`p-4 rounded-lg border cursor-pointer transition flex flex-col justify-between ${isActive
+                      ? 'border-[#1457D9] bg-white ring-2 ring-[#1457D9]/20 shadow-xs'
+                      : 'border-[#DBE8F7] bg-white hover:border-slate-300 hover:shadow-xs'
+                    }`}
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
-                      <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-[#15243D]">
                         {target.requiredSkills.length} Required Skills
                       </span>
                       <button
@@ -353,40 +347,39 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
                           e.stopPropagation();
                           handleTogglePreference(target.id);
                         }}
-                        className={`p-1 rounded-md transition ${
-                          isSelected
-                            ? 'text-indigo-600 hover:text-indigo-800 bg-indigo-50'
-                            : 'text-slate-400 hover:text-slate-600'
-                        }`}
+                        className={`p-1 rounded-md transition ${isSelected
+                            ? 'text-[#1457D9] hover:text-[#1457D9] bg-[#EAF4FF]'
+                            : 'text-[#52627A] hover:text-[#52627A]'
+                          }`}
                         title={isSelected ? 'Remove from selected targets' : 'Add to selected targets'}
                       >
                         {isSelected ? (
-                          <BookmarkCheck className="w-4 h-4 fill-indigo-600" />
+                          <BookmarkCheck className="w-4 h-4 fill-[#1457D9]" />
                         ) : (
                           <Bookmark className="w-4 h-4" />
                         )}
                       </button>
                     </div>
 
-                    <h3 className="font-bold text-slate-900 text-sm leading-snug line-clamp-1">
+                    <h3 className="font-bold text-[#15243D] text-sm leading-snug line-clamp-1">
                       {target.title}
                     </h3>
-                    <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
+                    <p className="text-xs text-[#52627A] line-clamp-2 leading-relaxed">
                       {target.description}
                     </p>
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                    <span className="text-slate-500 font-medium">
+                  <div className="mt-4 pt-3 border-t border-[#DBE8F7] flex items-center justify-between text-xs">
+                    <span className="text-[#52627A] font-medium">
                       {isSelected ? (
-                        <span className="text-indigo-600 font-semibold flex items-center gap-1">
+                        <span className="text-[#1457D9] font-semibold flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5" /> Selected
                         </span>
                       ) : (
                         'Click to inspect'
                       )}
                     </span>
-                    <span className="text-indigo-600 font-semibold flex items-center gap-0.5">
+                    <span className="text-[#1457D9] font-semibold flex items-center gap-0.5">
                       Analyze <ChevronRight className="w-3.5 h-3.5" />
                     </span>
                   </div>
@@ -399,34 +392,34 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
 
       {/* 4. Active Career Target Detailed Fit & Gap Analysis */}
       {!currentTarget || !analysis ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500">
-          <Info className="w-8 h-8 mx-auto text-slate-400 mb-2" />
-          <p className="font-semibold text-slate-700">
+        <div className="bg-white rounded-lg border border-[#DBE8F7] p-12 text-center text-[#52627A]">
+          <Info className="w-8 h-8 mx-auto text-[#52627A] mb-2" />
+          <p className="font-semibold text-[#15243D]">
             Select a career target to view your preparation overview.
           </p>
         </div>
       ) : (
-        <div className="space-y-8" id="active-career-analysis-section">
+        <div className="space-y-4" id="active-career-analysis-section">
           {/* Active Target Banner */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="bg-white rounded-lg border border-[#DBE8F7] p-4 sm:p-4.5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2 mb-1">
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
+                <span className="text-xs font-semibold px-2.5 py-0.5 rounded bg-[#EAF4FF] text-[#1457D9] border border-[#DBE8F7]">
                   Active Career Target
                 </span>
                 {preferences.selectedTargetIds.includes(currentTarget.id) && (
-                  <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center gap-1">
+                  <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center gap-1">
                     <CheckCircle2 className="w-3 h-3" /> In Your Target List
                   </span>
                 )}
               </div>
-              <h2 className="text-xl sm:text-2xl font-bold text-slate-900">{currentTarget.title}</h2>
-              <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-3xl leading-relaxed">
+              <h2 className="text-xl sm:text-2xl font-bold text-[#15243D]">{currentTarget.title}</h2>
+              <p className="text-xs sm:text-sm text-[#52627A] mt-1 max-w-3xl leading-relaxed">
                 {currentTarget.description}
               </p>
               {currentTarget.qualification && (
-                <p className="text-xs text-slate-500 mt-2 flex items-center gap-1.5">
-                  <FileCheck className="w-3.5 h-3.5 text-slate-400" />
+                <p className="text-xs text-[#52627A] mt-2 flex items-center gap-1.5">
+                  <FileCheck className="w-3.5 h-3.5 text-[#52627A]" />
                   <span>Standard Qualification: {currentTarget.qualification}</span>
                 </p>
               )}
@@ -435,15 +428,14 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
             <button
               id="btn-toggle-active-preference"
               onClick={() => handleTogglePreference(currentTarget.id)}
-              className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition shrink-0 ${
-                preferences.selectedTargetIds.includes(currentTarget.id)
-                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
-                  : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
-              }`}
+              className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition-colors shrink-0 cursor-pointer ${preferences.selectedTargetIds.includes(currentTarget.id)
+                  ? 'bg-[#F1F6FC] hover:bg-[#DBE8F7] text-[#15243D] border border-[#DBE8F7]'
+                  : 'bg-[#1457D9] hover:bg-[#1048B8] text-white shadow-xs'
+                }`}
             >
               {preferences.selectedTargetIds.includes(currentTarget.id) ? (
                 <>
-                  <BookmarkCheck className="w-4 h-4 text-indigo-600 fill-indigo-600" />
+                  <BookmarkCheck className="w-4 h-4 text-[#1457D9]" />
                   <span>Selected in Target List</span>
                 </>
               ) : (
@@ -457,66 +449,66 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
 
           {/* 5. Career Readiness / Preparation Overview Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-1">
-              <p className="text-xs font-medium text-slate-500">Current Skill Coverage</p>
-              <p className="text-2xl font-bold text-indigo-600">
+            <div className="bg-white p-3 sm:p-3.5 rounded-lg border border-[#DBE8F7] shadow-xs space-y-0.5">
+              <p className="text-xs font-medium text-[#52627A]">Current Skill Coverage</p>
+              <p className="text-xl sm:text-2xl font-bold text-[#1457D9]">
                 {analysis.readinessSummary.skillCoveragePercentage}%
               </p>
-              <p className="text-[11px] text-slate-400">Deterministic coverage</p>
+              <p className="text-[11px] text-[#52627A]">Deterministic coverage</p>
             </div>
 
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-1">
-              <p className="text-xs font-medium text-slate-500">Strong Skills</p>
-              <p className="text-2xl font-bold text-emerald-600">
+            <div className="bg-white p-3 sm:p-3.5 rounded-lg border border-[#DBE8F7] shadow-xs space-y-0.5">
+              <p className="text-xs font-medium text-[#52627A]">Strong Skills</p>
+              <p className="text-xl sm:text-2xl font-bold text-emerald-600">
                 {analysis.readinessSummary.strongCount}
               </p>
-              <p className="text-[11px] text-slate-400">Score &ge; required</p>
+              <p className="text-[11px] text-[#52627A]">Score &ge; required</p>
             </div>
 
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-1">
-              <p className="text-xs font-medium text-slate-500">Needs Improvement</p>
-              <p className="text-2xl font-bold text-amber-600">
+            <div className="bg-white p-3 sm:p-3.5 rounded-lg border border-[#DBE8F7] shadow-xs space-y-0.5">
+              <p className="text-xs font-medium text-[#52627A]">Needs Improvement</p>
+              <p className="text-xl sm:text-2xl font-bold text-amber-600">
                 {analysis.readinessSummary.improvementCount}
               </p>
-              <p className="text-[11px] text-slate-400">1–15 pts below target</p>
+              <p className="text-[11px] text-[#52627A]">1–15 pts below target</p>
             </div>
 
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-1">
-              <p className="text-xs font-medium text-slate-500">Major Gaps</p>
-              <p className="text-2xl font-bold text-rose-600">
+            <div className="bg-white p-3 sm:p-3.5 rounded-lg border border-[#DBE8F7] shadow-xs space-y-0.5">
+              <p className="text-xs font-medium text-[#52627A]">Major Gaps</p>
+              <p className="text-xl sm:text-2xl font-bold text-rose-600">
                 {analysis.readinessSummary.majorGapCount}
               </p>
-              <p className="text-[11px] text-slate-400">&gt;15 pts / missing</p>
+              <p className="text-[11px] text-[#52627A]">&gt;15 pts / missing</p>
             </div>
 
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-1">
-              <p className="text-xs font-medium text-slate-500">Learning Resources</p>
-              <p className="text-2xl font-bold text-slate-800">
+            <div className="bg-white p-3 sm:p-3.5 rounded-lg border border-[#DBE8F7] shadow-xs space-y-0.5">
+              <p className="text-xs font-medium text-[#52627A]">Learning Resources</p>
+              <p className="text-xl sm:text-2xl font-bold text-[#15243D]">
                 {analysis.readinessSummary.availableLearningResourcesCount}
               </p>
-              <p className="text-[11px] text-slate-400">Targeted remediation</p>
+              <p className="text-[11px] text-[#52627A]">Recommended learning</p>
             </div>
 
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-1">
-              <p className="text-xs font-medium text-slate-500">Matching Jobs</p>
-              <p className="text-2xl font-bold text-indigo-700">
+            <div className="bg-white p-3 sm:p-3.5 rounded-lg border border-[#DBE8F7] shadow-xs space-y-0.5">
+              <p className="text-xs font-medium text-[#52627A]">Matching Jobs</p>
+              <p className="text-xl sm:text-2xl font-bold text-[#1457D9]">
                 {analysis.readinessSummary.matchingOpportunitiesCount}
               </p>
-              <p className="text-[11px] text-slate-400">Published opportunities</p>
+              <p className="text-[11px] text-[#52627A]">Published opportunities</p>
             </div>
           </div>
 
           {/* 6. Career Skill Requirements vs Current Student Score (Recharts & Grid) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
             {/* Chart: Required Score vs Student Score */}
-            <div className="lg:col-span-6 bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+            <div className="lg:col-span-6 bg-white p-4 sm:p-4.5 rounded-lg border border-[#DBE8F7] shadow-xs space-y-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
-                    <TrendingUp className="w-4 h-4 text-indigo-600" />
+                  <h3 className="font-bold text-[#15243D] text-sm flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-[#1457D9]" />
                     <span>Required Skill vs Student Skill Comparison</span>
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-[#52627A]">
                     Direct benchmark comparison using existing Skill Gap rules.
                   </p>
                 </div>
@@ -531,29 +523,28 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
                   return (
                     <div key={item.name} className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-slate-800">{item.name}</span>
+                        <span className="font-semibold text-[#15243D]">{item.name}</span>
                         <div className="flex items-center gap-3">
-                          <span className="text-slate-500">
-                            Required: <strong className="text-slate-700">{item.required}</strong>
+                          <span className="text-[#52627A]">
+                            Required: <strong className="text-[#15243D]">{item.required}</strong>
                           </span>
                           <span
-                            className={`font-bold ${
-                              isMet
+                            className={`font-bold ${isMet
                                 ? 'text-emerald-700'
                                 : item.student >= item.required - 15
-                                ? 'text-amber-700'
-                                : 'text-rose-700'
-                            }`}
+                                  ? 'text-amber-700'
+                                  : 'text-rose-700'
+                              }`}
                           >
                             You: {item.student}
                           </span>
                         </div>
                       </div>
 
-                      <div className="w-full bg-slate-100 h-3 rounded-full relative overflow-hidden">
+                      <div className="w-full bg-slate-100 h-3 rounded relative overflow-hidden">
                         {/* Required benchmark indicator marker */}
                         <div
-                          className="bg-indigo-600 h-full rounded-full transition-all duration-300"
+                          className="bg-[#1457D9] h-full rounded transition-all duration-300"
                           style={{ width: `${studentPct}%` }}
                         />
                         <div
@@ -567,22 +558,22 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
                 })}
               </div>
 
-              <div className="flex items-center justify-center gap-6 text-xs text-slate-500 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-center gap-3.5 text-xs text-[#52627A] pt-2 border-t border-[#DBE8F7]">
                 <div className="flex items-center gap-2">
                   <div className="w-1 h-3 bg-slate-900 rounded-xs" />
                   <span>Required Benchmark</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 bg-indigo-600 rounded-xs" />
+                  <div className="w-3 h-3 bg-[#1457D9] rounded-xs" />
                   <span>Your Verified Score</span>
                 </div>
               </div>
             </div>
 
             {/* Categorized Skills Breakdown (Strong / Needs Improvement / Major Gaps) */}
-            <div className="lg:col-span-6 bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-              <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
-                <SlidersHorizontal className="w-4 h-4 text-indigo-600" />
+            <div className="lg:col-span-6 bg-white p-4 sm:p-4.5 rounded-lg border border-[#DBE8F7] shadow-xs space-y-3">
+              <h3 className="font-bold text-[#15243D] text-sm flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-[#1457D9]" />
                 <span>Skill Alignment Details</span>
               </h3>
 
@@ -594,24 +585,23 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
                   return (
                     <div
                       key={skill.skillName}
-                      className="p-3 rounded-xl border border-slate-100 bg-slate-50/50 flex items-center justify-between text-xs"
+                      className="p-3 rounded-lg border border-[#DBE8F7] bg-[#F8FBFE]/50 flex items-center justify-between text-xs"
                     >
                       <div className="space-y-0.5">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-800">{skill.skillName}</span>
+                          <span className="font-bold text-[#15243D]">{skill.skillName}</span>
                           <span
-                            className={`px-2 py-0.5 rounded-full font-semibold text-[10px] ${
-                              isStrong
+                            className={`px-2 py-0.5 rounded font-semibold text-[10px] ${isStrong
                                 ? 'bg-emerald-100 text-emerald-800'
                                 : isImprovement
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}
                           >
                             {skill.classification}
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-500">
+                        <p className="text-[11px] text-[#52627A]">
                           {isStrong ? (
                             'Exceeds or meets benchmark'
                           ) : (
@@ -624,10 +614,10 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
                       </div>
 
                       <div className="text-right">
-                        <div className="font-bold text-slate-800">
-                          {skill.studentScore} <span className="text-slate-400 font-normal">/ {skill.requiredScore}</span>
+                        <div className="font-bold text-[#15243D]">
+                          {skill.studentScore} <span className="text-[#52627A] font-normal">/ {skill.requiredScore}</span>
                         </div>
-                        <span className="text-[10px] text-slate-400">Score / Target</span>
+                        <span className="text-[10px] text-[#52627A]">Score / Target</span>
                       </div>
                     </div>
                   );
@@ -637,129 +627,136 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
           </div>
 
           {/* 7. Recommended Learning Resources for Identified Gaps */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 space-y-4">
-            <div className="flex items-center justify-between">
+          <div className="bg-white rounded-lg border border-[#DBE8F7] shadow-xs p-4 sm:p-4.5 space-y-3">
+            <div className="flex items-center justify-between pb-2 border-b border-[#EDF4FC]">
               <div>
-                <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-                  <BookOpen className="w-5 h-5 text-indigo-600" />
-                  <span>Targeted Learning Remediation</span>
+                <h3 className="font-semibold text-[#15243D] text-sm sm:text-base flex items-center gap-2">
+                  <BookOpen className="w-4 h-4 text-[#1457D9]" />
+                  <span>Recommended Learning Resources</span>
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Curated resources from authoritative documentation and tutorials addressing your career skill gaps.
+                <p className="text-xs text-[#52627A]">
+                  Curated resources from authoritative documentation addressing verified career skill gaps.
                 </p>
               </div>
             </div>
 
             {analysis.recommendations.recommendations.length === 0 ? (
-              <div className="p-8 text-center bg-emerald-50/50 rounded-xl border border-emerald-100">
-                <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto mb-2" />
+              <div className="p-6 text-center bg-emerald-50/50 rounded-lg border border-emerald-100">
+                <CheckCircle2 className="w-7 h-7 text-emerald-600 mx-auto mb-1.5" />
                 <p className="text-sm font-bold text-emerald-900">
                   Full Skill Coverage for this Target
                 </p>
-                <p className="text-xs text-emerald-700 mt-1">
+                <p className="text-xs text-emerald-700 mt-0.5">
                   You already meet all benchmark required scores for {currentTarget.title}.
                 </p>
               </div>
-            ) : (
-              <div className="space-y-4">
-                {analysis.recommendedResources.map((group) => {
-                  const hasResources = group.resources.length > 0;
+            ) : (() => {
+              const skillsWithResources = analysis.recommendedResources.filter((g) => g.resources.length > 0);
+              const skillsWithoutResources = analysis.recommendedResources.filter((g) => g.resources.length === 0);
 
-                  return (
+              return (
+                <div className="space-y-3">
+                  {skillsWithResources.map((group) => (
                     <div
                       key={group.skillName}
-                      className="p-4 rounded-xl border border-slate-200 bg-slate-50/40 space-y-3"
+                      className="p-3.5 rounded-lg border border-[#DBE8F7] bg-[#F8FBFE]/60 space-y-2.5"
                     >
                       <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-800 text-sm">{group.skillName}</span>
-                          <span className="text-xs text-slate-500">
-                            ({group.resources.length} available resource{group.resources.length === 1 ? '' : 's'})
-                          </span>
-                        </div>
+                        <span className="font-bold text-[#15243D] text-xs sm:text-sm">{group.skillName}</span>
+                        <span className="text-[11px] font-semibold text-[#1457D9] bg-[#EAF4FF] px-2 py-0.5 rounded border border-[#DBE8F7]">
+                          {group.resources.length} {group.resources.length === 1 ? 'module' : 'modules'}
+                        </span>
                       </div>
 
-                      {!hasResources ? (
-                        <p className="text-xs text-slate-500 italic">
-                          No learning resource is currently available for this skill.
-                        </p>
-                      ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          {group.resources.map((res) => (
-                            <div
-                              key={res.id}
-                              className="p-3 bg-white rounded-lg border border-slate-200 flex flex-col justify-between"
-                            >
-                              <div>
-                                <div className="flex items-start justify-between gap-2">
-                                  <h4 className="text-xs font-bold text-slate-900 line-clamp-1">
-                                    {res.title}
-                                  </h4>
-                                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 shrink-0">
-                                    {res.resourceType}
-                                  </span>
-                                </div>
-                                <p className="text-[11px] text-slate-500 line-clamp-2 mt-1">
-                                  {res.description}
-                                </p>
-                              </div>
-
-                              <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                                <span className="text-slate-400 text-[10px]">
-                                  {res.provider}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {group.resources.map((res) => (
+                          <div
+                            key={res.id}
+                            className="p-2.5 bg-white rounded-lg border border-[#DBE8F7] flex flex-col justify-between hover:border-[#1457D9] transition shadow-2xs"
+                          >
+                            <div>
+                              <div className="flex items-start justify-between gap-2">
+                                <h4 className="text-xs font-bold text-[#15243D] line-clamp-1">
+                                  {res.title}
+                                </h4>
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-[#52627A] shrink-0">
+                                  {res.resourceType}
                                 </span>
-                                <div className="flex items-center gap-2">
-                                  {onNavigateToLearning && (
-                                    <button
-                                      onClick={() => onNavigateToLearning(res.id)}
-                                      className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
-                                    >
-                                      Open Course
-                                    </button>
-                                  )}
-                                  <a
-                                    href={res.url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="p-1 text-slate-400 hover:text-slate-700"
-                                    title="Open official documentation"
+                              </div>
+                              <p className="text-[11px] text-[#52627A] line-clamp-1 mt-0.5">
+                                {res.description}
+                              </p>
+                            </div>
+
+                            <div className="mt-2 pt-1.5 border-t border-[#EDF4FC] flex items-center justify-between text-xs">
+                              <span className="text-[#52627A] text-[10px] font-medium">
+                                {res.provider}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {onNavigateToLearning && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onNavigateToLearning(res.id)}
+                                    className="text-xs font-bold text-[#1457D9] hover:underline cursor-pointer"
                                   >
-                                    <ExternalLink className="w-3.5 h-3.5" />
-                                  </a>
-                                </div>
+                                    Open Course
+                                  </button>
+                                )}
+                                <a
+                                  href={res.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="p-1 text-[#52627A] hover:text-[#1457D9] transition cursor-pointer"
+                                  title="Open official documentation"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </a>
                               </div>
                             </div>
-                          ))}
-                        </div>
-                      )}
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                  ))}
+
+                  {skillsWithoutResources.length > 0 && (
+                    <div className="p-3 bg-[#F8FBFE] border border-dashed border-[#DBE8F7] rounded-lg flex items-center gap-2 text-xs text-[#52627A]">
+                      <Info className="w-4 h-4 text-[#52627A] shrink-0" />
+                      <span>
+                        Curated modules pending for:{' '}
+                        <strong className="text-[#15243D]">
+                          {skillsWithoutResources.map((g) => g.skillName).join(', ')}
+                        </strong>
+                        . Self-study documentation reference recommended.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* 8. Matching Published Opportunities */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 space-y-4">
+          <div className="bg-white rounded-lg border border-[#DBE8F7] shadow-xs p-4 sm:p-4.5 space-y-3">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-                  <Briefcase className="w-5 h-5 text-indigo-600" />
+                <h3 className="font-bold text-[#15243D] text-base flex items-center gap-2">
+                  <Briefcase className="w-5 h-5 text-[#1457D9]" />
                   <span>Matching Industry Opportunities</span>
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-[#52627A] mt-0.5">
                   Published internships and full-time roles aligning with {currentTarget.title}, evaluated with the deterministic 50/15/15/10/5/5 matching engine.
                 </p>
               </div>
             </div>
 
             {analysis.matchingOpportunities.length === 0 ? (
-              <div className="p-8 text-center bg-slate-50 rounded-xl border border-slate-200">
-                <Briefcase className="w-8 h-8 text-slate-400 mx-auto mb-2" />
-                <p className="text-sm font-semibold text-slate-700">
+              <div className="p-5 sm:p-6 text-center bg-[#F8FBFE] rounded-lg border border-[#DBE8F7]">
+                <Briefcase className="w-8 h-8 text-[#52627A] mx-auto mb-2" />
+                <p className="text-sm font-semibold text-[#15243D]">
                   No published opportunities currently match this career target.
                 </p>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-[#52627A] mt-1">
                   Check back soon as industry partners post new positions regularly.
                 </p>
               </div>
@@ -769,36 +766,36 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
                   return (
                     <div
                       key={opportunity.id}
-                      className="p-5 rounded-xl border border-slate-200 bg-white hover:border-indigo-200 hover:shadow-xs transition flex flex-col justify-between space-y-4"
+                      className="p-3.5 sm:p-4 rounded-lg border border-[#DBE8F7] bg-white hover:border-[#DBE8F7] hover:shadow-xs transition flex flex-col justify-between space-y-3"
                     >
                       <div className="space-y-2">
                         <div className="flex items-start justify-between gap-3">
                           <div>
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-600">
+                            <span className="text-[10px] font-semibold text-[#1457D9]">
                               {opportunity.type} · {opportunity.workplaceType}
                             </span>
-                            <h4 className="font-bold text-slate-900 text-base line-clamp-1">
+                            <h4 className="font-bold text-[#15243D] text-base line-clamp-1">
                               {opportunity.title}
                             </h4>
-                            <p className="text-xs text-slate-600">{opportunity.companyName}</p>
+                            <p className="text-xs text-[#52627A]">{opportunity.companyName}</p>
                           </div>
 
                           <div className="text-right shrink-0">
-                            <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
+                            <span className="text-xs font-bold px-2.5 py-1 rounded bg-[#EAF4FF] text-[#1457D9] border border-[#DBE8F7]">
                               {matchResult.overallScore}% Match
                             </span>
                           </div>
                         </div>
 
-                        <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
+                        <p className="text-xs text-[#52627A] line-clamp-2 leading-relaxed">
                           {opportunity.description}
                         </p>
 
                         <div className="flex flex-wrap gap-1.5 pt-1">
-                          {opportunity.requiredSkills.map((s) => (
+                          {(opportunity.requiredSkills || []).map((s) => (
                             <span
                               key={s.name}
-                              className="text-[10px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium"
+                              className="text-[10px] px-2 py-0.5 rounded-md bg-slate-100 text-[#15243D] font-medium"
                             >
                               {s.name} ({s.score})
                             </span>
@@ -806,13 +803,13 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
                         </div>
                       </div>
 
-                      <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                        <span className="text-slate-500">{opportunity.location}</span>
+                      <div className="pt-3 border-t border-[#DBE8F7] flex items-center justify-between text-xs">
+                        <span className="text-[#52627A]">{opportunity.location}</span>
                         {onNavigateToOpportunity && (
                           <button
                             id={`btn-view-opp-${opportunity.id}`}
                             onClick={() => onNavigateToOpportunity(opportunity.id)}
-                            className="font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1"
+                            className="font-bold text-[#1457D9] hover:text-[#1457D9] flex items-center gap-1"
                           >
                             <span>Review & Apply</span>
                             <ArrowRight className="w-3.5 h-3.5" />

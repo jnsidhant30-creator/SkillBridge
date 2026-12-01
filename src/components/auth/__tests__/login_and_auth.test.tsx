@@ -31,25 +31,81 @@ describe('Auth Error Formatting Utility', () => {
 });
 
 describe('Role Redirection Logic', () => {
-  it('determines the correct dashboard route for each role', () => {
-    const getDashboardPath = (role: string | null) => {
-      switch (role) {
-        case 'STUDENT':
-          return '/student/dashboard';
-        case 'INDUSTRY':
-          return '/industry/dashboard';
-        case 'INSTITUTION':
-          return '/institution/dashboard';
-        default:
-          return '/login';
-      }
-    };
+  const getDashboardPath = (role: string | null) => {
+    if (!role) return '/login';
+    if (role === 'STUDENT') return '/student/dashboard';
+    if (role === 'INDUSTRY') return '/industry/dashboard';
+    if (role === 'INSTITUTION') return '/institution/dashboard';
+    if (role === 'ADMIN') return '/admin';
+    if (role.startsWith('PENDING_')) return '/pending-approval';
+    if (role === 'SUSPENDED') return '/account-suspended';
+    return '/login';
+  };
 
+  it('determines the correct dashboard route for each active role', () => {
     expect(getDashboardPath('STUDENT')).toBe('/student/dashboard');
     expect(getDashboardPath('INDUSTRY')).toBe('/industry/dashboard');
     expect(getDashboardPath('INSTITUTION')).toBe('/institution/dashboard');
+    expect(getDashboardPath('ADMIN')).toBe('/admin');
+  });
+
+  it('redirects unauthenticated and unknown roles to /login', () => {
     expect(getDashboardPath(null)).toBe('/login');
+    expect(getDashboardPath('')).toBe('/login');
     expect(getDashboardPath('UNKNOWN')).toBe('/login');
+  });
+
+  it('routes pending approval accounts to /pending-approval', () => {
+    expect(getDashboardPath('PENDING_INDUSTRY')).toBe('/pending-approval');
+    expect(getDashboardPath('PENDING_INSTITUTION')).toBe('/pending-approval');
+    expect(getDashboardPath('PENDING_FACULTY')).toBe('/pending-approval');
+  });
+
+  it('routes suspended accounts to /account-suspended', () => {
+    expect(getDashboardPath('SUSPENDED')).toBe('/account-suspended');
+  });
+
+  it('treats missing profile (ROLE_MISSING) safely without crashing', () => {
+    expect(getDashboardPath('ROLE_MISSING')).toBe('/login');
+  });
+
+  it('treats permission error (ROLE_ERROR) safely without crashing', () => {
+    expect(getDashboardPath('ROLE_ERROR')).toBe('/login');
+  });
+});
+
+describe('Single Authorized Admin UID Restriction', () => {
+  const AUTHORIZED_ADMIN_UID = 'vSqv8j3sima1LUvFSsaphAiwdKe2';
+  const isAuthorizedAdminUid = (uid?: string | null) => Boolean(uid && uid === AUTHORIZED_ADMIN_UID);
+
+  it('verifies that only the exact authorized UID qualifies as platform admin', () => {
+    expect(isAuthorizedAdminUid('vSqv8j3sima1LUvFSsaphAiwdKe2')).toBe(true);
+    expect(isAuthorizedAdminUid('HCesq3K7uAMHFoEZPoOvAWl6Iwk2')).toBe(false);
+    expect(isAuthorizedAdminUid('kFF23QHKWaP59Y7snZp3KLsgOlF3')).toBe(false);
+    expect(isAuthorizedAdminUid('rFGEo4KUaiOjtBkiXTSdO9gDO2P2')).toBe(false);
+    expect(isAuthorizedAdminUid('admin-attacker-uid')).toBe(false);
+    expect(isAuthorizedAdminUid('')).toBe(false);
+    expect(isAuthorizedAdminUid(null)).toBe(false);
+    expect(isAuthorizedAdminUid(undefined)).toBe(false);
+  });
+
+  it('prevents non-authorized UIDs from accessing /admin even if role is ADMIN', () => {
+    const resolveAdminRoute = (uid: string, role: string, hasClaim: boolean) => {
+      if (uid === AUTHORIZED_ADMIN_UID && role === 'ADMIN' && hasClaim) {
+        return '/admin';
+      }
+      return '/login';
+    };
+
+    // Authorized UID with provisioned claims
+    expect(resolveAdminRoute('vSqv8j3sima1LUvFSsaphAiwdKe2', 'ADMIN', true)).toBe('/admin');
+
+    // Authorized UID without provisioned claim
+    expect(resolveAdminRoute('vSqv8j3sima1LUvFSsaphAiwdKe2', 'ADMIN', false)).toBe('/login');
+
+    // Imposter UID with forged role 'ADMIN'
+    expect(resolveAdminRoute('imposter-uid-123', 'ADMIN', false)).toBe('/login');
+    expect(resolveAdminRoute('imposter-uid-123', 'ADMIN', true)).toBe('/login');
   });
 });
 
@@ -90,14 +146,31 @@ describe('Login Validation Logic', () => {
   });
 
   it('validates password length', () => {
-    const result = validateCredentials('scholar@nitk.edu.in', '12345');
+    const result = validateCredentials('test@example.com', '12345');
     expect(result.isValid).toBe(false);
     expect(result.errors.password).toBe('Password must be at least 6 characters.');
   });
 
   it('passes valid credentials', () => {
-    const result = validateCredentials('scholar@nitk.edu.in', 'securepass123');
+    const result = validateCredentials('test@example.com', 'securepass123');
     expect(result.isValid).toBe(true);
     expect(result.errors).toEqual({});
+  });
+});
+
+describe('Error Handling and Timeout Resilience', () => {
+  it('formats network timeout errors to advise the user actionable advice', () => {
+    const timeoutErr = new Error('Database operation timed out.');
+    expect(formatAuthError(timeoutErr)).toBe('Database operation timed out.');
+  });
+
+  it('formats network request failed error appropriately', () => {
+    const netErr = { code: 'auth/network-request-failed' };
+    expect(formatAuthError(netErr)).toBe('Network error. Check your connection and try again.');
+  });
+
+  it('formats permission-denied gracefully without crash', () => {
+    const permErr = { code: 'permission-denied', message: 'Missing or insufficient permissions.' };
+    expect(formatAuthError(permErr)).toBe('Missing or insufficient permissions.');
   });
 });

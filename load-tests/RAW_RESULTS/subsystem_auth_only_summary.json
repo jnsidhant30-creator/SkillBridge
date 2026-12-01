@@ -1,0 +1,176 @@
+{
+    "root_group": {
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {
+            "2_auth_only": {
+                "checks": {
+                    "firebase sign-in: status 200": {
+                        "name": "firebase sign-in: status 200",
+                        "path": "::2_auth_only::firebase sign-in: status 200",
+                        "id": "284887b97dfb1547d0f9785be7930aa6",
+                        "passes": 1015,
+                        "fails": 0
+                    },
+                    "firebase sign-in: has idToken": {
+                        "name": "firebase sign-in: has idToken",
+                        "path": "::2_auth_only::firebase sign-in: has idToken",
+                        "id": "e2272600e9972a3207657eba2c06a600",
+                        "passes": 1015,
+                        "fails": 0
+                    }
+                },
+                "name": "2_auth_only",
+                "path": "::2_auth_only",
+                "id": "28f94a2e1445aafda5d5e8a4fe75ff07",
+                "groups": {}
+            }
+        },
+        "checks": {},
+        "name": ""
+    },
+    "metrics": {
+        "vus": {
+            "value": 3,
+            "min": 3,
+            "max": 50
+        },
+        "http_reqs": {
+            "count": 1015,
+            "rate": 47.967050766488185
+        },
+        "http_req_tls_handshaking": {
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "p(99)": 0
+        },
+        "http_req_receiving": {
+            "min": 0,
+            "med": 0,
+            "max": 18.4786,
+            "p(90)": 0.9588400000000002,
+            "p(95)": 1.01611,
+            "p(99)": 1.4439600000000006,
+            "avg": 0.3697052216748772
+        },
+        "data_received": {
+            "rate": 54776.19809913714,
+            "count": 1159084
+        },
+        "group_duration": {
+            "med": 1013.988,
+            "max": 1343.9007,
+            "p(90)": 1213.30336,
+            "p(95)": 1235.10986,
+            "p(99)": 1252.740806,
+            "avg": 1013.0788315270935,
+            "min": 753.1241
+        },
+        "http_req_blocked": {
+            "avg": 0.17926847290640402,
+            "min": 0,
+            "med": 0,
+            "max": 6.8555,
+            "p(90)": 0,
+            "p(95)": 0.7681399999999916,
+            "p(99)": 5.346732000000008
+        },
+        "http_req_sending": {
+            "p(95)": 0.5172899999999999,
+            "p(99)": 1.0053480000000006,
+            "avg": 0.05869152709359605,
+            "min": 0,
+            "med": 0,
+            "max": 8.2029,
+            "p(90)": 0
+        },
+        "iterations": {
+            "count": 1015,
+            "rate": 47.967050766488185
+        },
+        "http_req_connecting": {
+            "avg": 0.16754098522167488,
+            "min": 0,
+            "med": 0,
+            "max": 6.8555,
+            "p(90)": 0,
+            "p(95)": 0,
+            "p(99)": 5.190384000000005
+        },
+        "data_sent": {
+            "count": 291015,
+            "rate": 13752.838698334543
+        },
+        "http_req_waiting": {
+            "p(95)": 11.93954,
+            "p(99)": 137.072436,
+            "avg": 7.334343645320191,
+            "min": 0.5102,
+            "med": 2.5231,
+            "max": 176.7783,
+            "p(90)": 6.265160000000002
+        },
+        "checks": {
+            "passes": 2030,
+            "fails": 0,
+            "value": 1
+        },
+        "http_req_duration{expected_response:true}": {
+            "avg": 7.7627403940886675,
+            "min": 0.519,
+            "med": 2.88,
+            "max": 177.2893,
+            "p(90)": 6.705120000000001,
+            "p(95)": 12.239539999999959,
+            "p(99)": 138.601604
+        },
+        "firebase_auth_duration": {
+            "avg": 8.083743842364532,
+            "min": 0,
+            "med": 3,
+            "max": 184,
+            "p(90)": 7,
+            "p(95)": 13,
+            "p(99)": 141.58000000000004
+        },
+        "http_req_failed": {
+            "passes": 0,
+            "fails": 1015,
+            "thresholds": {
+                "rate<0.01": false
+            },
+            "value": 0
+        },
+        "iteration_duration": {
+            "p(99)": 1252.740806,
+            "avg": 1013.1226604926103,
+            "min": 753.1241,
+            "med": 1013.988,
+            "max": 1343.9007,
+            "p(90)": 1213.5981000000002,
+            "p(95)": 1235.10986
+        },
+        "vus_max": {
+            "value": 50,
+            "min": 50,
+            "max": 50
+        },
+        "http_req_duration": {
+            "med": 2.88,
+            "max": 177.2893,
+            "p(90)": 6.705120000000001,
+            "p(95)": 12.239539999999959,
+            "p(99)": 138.601604,
+            "avg": 7.7627403940886675,
+            "min": 0.519,
+            "thresholds": {
+                "p(95)<2000": false,
+                "p(99)<4000": false
+            }
+        }
+    }
+}

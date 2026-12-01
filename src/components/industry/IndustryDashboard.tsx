@@ -9,7 +9,7 @@ import {
   Filter,
   Layers,
   Plus,
-  Sparkles,
+  Search,
   TrendingUp,
   UserCheck,
   Users,
@@ -19,6 +19,13 @@ import { Opportunity, OpportunityStatus } from '../../types/opportunity';
 import { Student } from '../../types/user';
 import { OpportunityArchitectModal } from './OpportunityArchitectModal';
 import { RecruitmentService } from '../../services/recruitmentService';
+import { PageHeader } from '../common/ui/PageHeader';
+import { StatCard } from '../common/ui/StatCard';
+import { Badge } from '../common/ui/Badge';
+import { Button } from '../common/ui/Button';
+import { Card } from '../common/ui/Card';
+import { EmptyState } from '../common/ui/EmptyState';
+import { ActionCard } from '../common/ui/ActionCard';
 
 interface IndustryDashboardProps {
   opportunities: Opportunity[];
@@ -33,17 +40,15 @@ interface IndustryDashboardProps {
 const STATUS_CHIPS: {
   status: ApplicationStatus;
   label: string;
-  bg: string;
-  text: string;
-  border: string;
+  variant: 'slate' | 'blue' | 'emerald' | 'indigo' | 'rose' | 'amber';
 }[] = [
-  { status: 'APPLIED', label: 'Applied', bg: 'bg-slate-100', text: 'text-slate-800', border: 'border-slate-300' },
-  { status: 'UNDER_REVIEW', label: 'Under Review', bg: 'bg-blue-50', text: 'text-blue-800', border: 'border-blue-200' },
-  { status: 'SHORTLISTED', label: 'Shortlisted', bg: 'bg-emerald-50', text: 'text-emerald-800', border: 'border-emerald-200' },
-  { status: 'INTERVIEW', label: 'Interview', bg: 'bg-purple-50', text: 'text-purple-800', border: 'border-purple-200' },
-  { status: 'SELECTED', label: 'Selected', bg: 'bg-indigo-50', text: 'text-indigo-800', border: 'border-indigo-200' },
-  { status: 'REJECTED', label: 'Rejected', bg: 'bg-rose-50', text: 'text-rose-800', border: 'border-rose-200' },
-  { status: 'WITHDRAWN', label: 'Withdrawn', bg: 'bg-amber-50', text: 'text-amber-800', border: 'border-amber-200' },
+  { status: 'APPLIED', label: 'Applied', variant: 'slate' },
+  { status: 'UNDER_REVIEW', label: 'Under Review', variant: 'blue' },
+  { status: 'SHORTLISTED', label: 'Shortlisted', variant: 'emerald' },
+  { status: 'INTERVIEW', label: 'Interview', variant: 'blue' },
+  { status: 'SELECTED', label: 'Selected', variant: 'indigo' },
+  { status: 'REJECTED', label: 'Rejected', variant: 'rose' },
+  { status: 'WITHDRAWN', label: 'Withdrawn', variant: 'amber' },
 ];
 
 export const IndustryDashboard: React.FC<IndustryDashboardProps> = ({
@@ -56,6 +61,8 @@ export const IndustryDashboard: React.FC<IndustryDashboardProps> = ({
   onToggleStatus,
 }) => {
   const [isArchitectOpen, setIsArchitectOpen] = useState(false);
+  const [opportunitySearch, setOpportunitySearch] = useState('');
+  const [opportunityStatusFilter, setOpportunityStatusFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('ALL');
 
   // Scoped strictly to industry's own opportunities and applications
   const resolvedIndustryId = RecruitmentService.resolveCurrentIndustryId(industryId);
@@ -90,335 +97,412 @@ export const IndustryDashboard: React.FC<IndustryDashboardProps> = ({
     .sort((a, b) => new Date(b.appliedAt).getTime() - new Date(a.appliedAt).getTime())
     .slice(0, 5);
 
-  const companyName = myOpps[0]?.companyName || 'CloudScale Systems';
+  const companyName = myOpps[0]?.companyName || 'Enterprise Partner';
+
+  // Filtered opportunities
+  const filteredOpps = myOpps.filter((opp) => {
+    const matchesSearch =
+      (opp.title || '').toLowerCase().includes(opportunitySearch.toLowerCase()) ||
+      (opp.type || '').toLowerCase().includes(opportunitySearch.toLowerCase()) ||
+      (opp.location && opp.location.toLowerCase().includes(opportunitySearch.toLowerCase()));
+    
+    const matchesStatus =
+      opportunityStatusFilter === 'ALL' ||
+      (opportunityStatusFilter === 'OPEN' && (opp.status === 'OPEN' || opp.status === 'PUBLISHED')) ||
+      (opportunityStatusFilter === 'CLOSED' && opp.status === 'CLOSED');
+
+    return matchesSearch && matchesStatus;
+  });
 
   return (
-    <div className="space-y-6">
-      {/* Industry Recruiter Hero Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-6 border border-slate-800 text-white shadow-xl relative overflow-hidden">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2">
-            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-xs font-semibold">
-              <Building2 className="w-3.5 h-3.5" />
-              <span>Enterprise Hiring Partner · {companyName}</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-              Recruitment & Candidate Matching
-            </h1>
-            <p className="text-slate-300 text-xs sm:text-sm max-w-2xl leading-relaxed">
-              Deterministic 50/15/15/10/5/5 matching engine scores verified student benchmarks. Review applicants, advance recruitment stages, and manage postings.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <button
+    <div className="space-y-4">
+      {/* SaaS Page Header */}
+      <PageHeader
+        title="Recruitment Hub"
+        badge={
+          <Badge variant="indigo" dot>
+            {companyName}
+          </Badge>
+        }
+        description="Deterministic 50/15/15/10/5/5 matching engine scoring verified student benchmarks. Review applicants, advance recruitment stages, and manage postings."
+        breadcrumbs={[
+          { label: 'SkillBridge' },
+          { label: 'Recruitment' },
+        ]}
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
               id="industry-launch-architect-btn"
+              variant="primary"
               onClick={() => setIsArchitectOpen(true)}
-              className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-lg shadow-indigo-600/20 transition"
             >
-              <Plus className="w-4 h-4" />
-              <span>Post New Opportunity</span>
-            </button>
-            <button
+              <Plus className="w-4 h-4 mr-1.5" />
+              Post Opportunity
+            </Button>
+            <Button
+              variant="secondary"
               onClick={() => onNavigate('industry-pipeline')}
-              className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-white text-slate-900 hover:bg-slate-100 font-semibold text-xs shadow-lg transition"
             >
-              <span>Candidate Pipeline</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+              Candidate Pipeline
+              <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
+            </Button>
           </div>
-        </div>
+        }
+      />
 
-        {/* 4 Recruitment Metrics */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-8 pt-6 border-t border-slate-800/80">
-          <div className="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50">
-            <div className="flex items-center justify-between text-slate-400 text-xs font-medium mb-1">
-              <span>My Opportunities</span>
-              <Briefcase className="w-4 h-4 text-indigo-400" />
-            </div>
-            <div className="flex items-baseline space-x-2">
-              <span className="text-2xl font-bold text-white">
-                {myOpps.length}
-              </span>
-              <span className="text-xs text-slate-400 font-medium">({activeOpportunities.length} Active)</span>
-            </div>
-            <p className="text-[11px] text-slate-400 mt-2">
-              {myOpps.reduce((sum, o) => sum + (o.openingsCount || 0), 0)} Total vacancies
-            </p>
-          </div>
-
-          <div className="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50">
-            <div className="flex items-center justify-between text-slate-400 text-xs font-medium mb-1">
-              <span>Total Applicants</span>
-              <Users className="w-4 h-4 text-blue-400" />
-            </div>
-            <div className="flex items-baseline space-x-2">
-              <span className="text-2xl font-bold text-white">
-                {myApplications.length}
-              </span>
-              <span className="text-xs text-blue-300 font-medium">Submissions</span>
-            </div>
-            <p className="text-[11px] text-slate-400 mt-2">
-              All scoped to {companyName}
-            </p>
-          </div>
-
-          <div className="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50">
-            <div className="flex items-center justify-between text-slate-400 text-xs font-medium mb-1">
-              <span>Shortlisted / Interview</span>
-              <UserCheck className="w-4 h-4 text-emerald-400" />
-            </div>
-            <div className="flex items-baseline space-x-2">
-              <span className="text-2xl font-bold text-white">
-                {statusCounts.SHORTLISTED + statusCounts.INTERVIEW}
-              </span>
-              <span className="text-xs text-emerald-400 font-medium">In Pipeline</span>
-            </div>
-            <p className="text-[11px] text-slate-400 mt-2">
-              {statusCounts.INTERVIEW} in technical interviews
-            </p>
-          </div>
-
-          <div className="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50">
-            <div className="flex items-center justify-between text-slate-400 text-xs font-medium mb-1">
-              <span>Selected / Offers</span>
-              <TrendingUp className="w-4 h-4 text-purple-400" />
-            </div>
-            <div className="flex items-baseline space-x-2">
-              <span className="text-2xl font-bold text-white">
-                {statusCounts.SELECTED}
-              </span>
-              <span className="text-xs text-purple-300 font-medium">Final Hires</span>
-            </div>
-            <p className="text-[11px] text-slate-400 mt-2">
-              {statusCounts.WITHDRAWN} candidate withdrawals
-            </p>
-          </div>
-        </div>
+      {/* 4 Recruitment Key Metrics */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+        <StatCard
+          label="My Opportunities"
+          value={myOpps.length}
+          badge={<Badge variant="indigo">{activeOpportunities.length} Active</Badge>}
+          subtext={`${myOpps.reduce((sum, o) => sum + (o.openingsCount || 0), 0)} Total vacancies`}
+          icon={<Briefcase className="w-4 h-4 text-[#1457D9]" />}
+        />
+        <StatCard
+          label="Total Applicants"
+          value={myApplications.length}
+          badge={<Badge variant="blue">Submissions</Badge>}
+          subtext={`Scoped to ${companyName}`}
+          icon={<Users className="w-4 h-4 text-blue-600" />}
+        />
+        <StatCard
+          label="Shortlisted / Interview"
+          value={statusCounts.SHORTLISTED + statusCounts.INTERVIEW}
+          badge={<Badge variant="emerald">In Pipeline</Badge>}
+          subtext={`${statusCounts.INTERVIEW} in technical interviews`}
+          icon={<UserCheck className="w-4 h-4 text-emerald-600" />}
+        />
+        <StatCard
+          label="Selected / Offers"
+          value={statusCounts.SELECTED}
+          badge={<Badge variant="indigo">Hires</Badge>}
+          subtext={`${statusCounts.WITHDRAWN} candidate withdrawals`}
+          icon={<TrendingUp className="w-4 h-4 text-[#1457D9]" />}
+        />
       </div>
 
-      {/* Pipeline Status Breakdown Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-            Applicant Status Pipeline Breakdown
-          </h2>
-          <span className="text-xs text-slate-500 font-medium">
-            {myApplications.length} candidate applications across all stages
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-2.5">
-          {STATUS_CHIPS.map((chip) => (
-            <div
-              key={chip.status}
-              className={`p-3 rounded-xl border ${chip.bg} ${chip.border} flex flex-col justify-between`}
-            >
-              <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 block">
-                {chip.label}
-              </span>
-              <div className="flex items-baseline justify-between mt-2">
-                <span className={`text-xl font-bold ${chip.text}`}>
-                  {statusCounts[chip.status]}
-                </span>
-                <span className="text-[10px] text-slate-400 font-semibold">
-                  {myApplications.length > 0
-                    ? `${Math.round((statusCounts[chip.status] / myApplications.length) * 100)}%`
-                    : '0%'}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
+      {/* Industry Quick Action Cards Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <ActionCard
+          id="industry-action-post-opp"
+          icon={<Plus className="w-4 h-4 text-[#1457D9]" />}
+          title="Post Opportunity"
+          description="Create and publish new verified internships or full-time roles."
+          metric={`${myOpps.length} Total`}
+          onClick={() => setIsArchitectOpen(true)}
+        />
+        <ActionCard
+          id="industry-action-pipeline"
+          icon={<Users className="w-4 h-4 text-[#1457D9]" />}
+          title="Candidate Pipeline"
+          description="Review active applicants, stages, and role match scores."
+          metric={`${myApplications.length} Applicants`}
+          onClick={() => onNavigate('industry-pipeline')}
+        />
+        <ActionCard
+          id="industry-action-matrix"
+          icon={<Layers className="w-4 h-4 text-[#1457D9]" />}
+          title="Side-by-Side Matrix"
+          description="Compare shortlisted candidate skills across core role requirements."
+          metric={`${statusCounts.SHORTLISTED + statusCounts.INTERVIEW} Qualified`}
+          onClick={() => onNavigate('industry-matrix')}
+        />
+        <ActionCard
+          id="industry-action-telemetry"
+          icon={<TrendingUp className="w-4 h-4 text-emerald-600" />}
+          title="Hiring Analytics"
+          description="Track recruitment velocity, offer conversion, and placement yields."
+          metric={`${statusCounts.SELECTED} Selected`}
+          onClick={() => onNavigate('industry-analytics')}
+        />
       </div>
 
-      {/* Main Opportunities List Grid */}
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Pipeline Status Breakdown Card */}
+      <Card>
+        <div className="p-3 sm:p-3.5 border-b border-[#DBE8F7] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold text-slate-900">
-              My Posted Opportunities
+            <h2 className="text-sm font-semibold text-[#15243D]">
+              Applicant Pipeline Funnel
             </h2>
-            <p className="text-xs text-slate-500">
-              Select an opportunity to inspect its applied candidates and review deterministic match breakdowns.
+            <p className="text-xs text-[#52627A] mt-0.5">
+              {myApplications.length} candidate applications across all recruitment stages
             </p>
           </div>
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={() => onNavigate('industry-matrix')}
-            className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center space-x-1 self-start sm:self-auto"
           >
-            <span>Open Side-by-Side Competency Matrix</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+            Open Side-by-Side Matrix
+            <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
+          </Button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {myOpps.map((opp) => {
-            const oppApps = myApplications.filter((a) => a.opportunityId === opp.id);
-            const topMatch = oppApps.length > 0 ? Math.max(...oppApps.map((a) => a.matchScore)) : 0;
+        <div className="p-3 sm:p-3.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-2.5">
+            {STATUS_CHIPS.map((chip) => {
+              const count = statusCounts[chip.status];
+              const pct = myApplications.length > 0 ? Math.round((count / myApplications.length) * 100) : 0;
+              return (
+                <div
+                  key={chip.status}
+                  className="p-2.5 rounded-lg border border-[#DBE8F7] bg-[#F8FBFE] hover:bg-[#F8FBFE] transition flex flex-col justify-between"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-[#52627A]">
+                      {chip.label}
+                    </span>
+                    <Badge variant={chip.variant} size="sm">
+                      {pct}%
+                    </Badge>
+                  </div>
+                  <div className="mt-2 flex items-baseline">
+                    <span className="text-lg font-bold text-[#15243D]">{count}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </Card>
 
-            return (
-              <div
-                key={opp.id}
-                className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition flex flex-col justify-between"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center space-x-2">
-                        <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100">
-                          {opp.type}
-                        </span>
-                        <span className="text-xs font-medium text-slate-500">
-                          {opp.workplaceType || 'HYBRID'} · {opp.location}
-                        </span>
+      {/* Main Opportunities List Card */}
+      <Card>
+        <div className="p-3 sm:p-3.5 border-b border-[#DBE8F7] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[#15243D]">
+              Posted Opportunities ({filteredOpps.length})
+            </h2>
+            <p className="text-xs text-[#52627A] mt-0.5">
+              Inspect candidate fit scores and manage posting status
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#52627A] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                aria-label="Search opportunities"
+                placeholder="Search opportunities..."
+                value={opportunitySearch}
+                onChange={(e) => setOpportunitySearch(e.target.value)}
+                className="pl-8 pr-3 py-1.5 text-xs bg-[#F8FBFE] border border-[#DBE8F7] rounded-lg text-[#15243D] placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#20BDF3] w-44 sm:w-56"
+              />
+            </div>
+            <select
+              aria-label="Filter opportunities by status"
+              value={opportunityStatusFilter}
+              onChange={(e) => setOpportunityStatusFilter(e.target.value as any)}
+              className="px-2.5 py-1.5 text-xs bg-[#F8FBFE] border border-[#DBE8F7] rounded-lg text-[#15243D] font-medium focus:outline-none focus:ring-1 focus:ring-[#20BDF3]"
+            >
+              <option value="ALL">All Status</option>
+              <option value="OPEN">Open</option>
+              <option value="CLOSED">Closed</option>
+            </select>
+          </div>
+        </div>
+
+        {filteredOpps.length === 0 ? (
+          <div className="p-8">
+            <EmptyState
+              icon={<Briefcase className="w-8 h-8 text-[#52627A]" />}
+              title="No opportunities found"
+              description={
+                opportunitySearch || opportunityStatusFilter !== 'ALL'
+                  ? 'No postings match your current filter parameters.'
+                  : 'You have not created any job or internship postings yet.'
+              }
+              actionLabel="Post First Opportunity"
+              onAction={() => setIsArchitectOpen(true)}
+            />
+          </div>
+        ) : (
+          <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+            {filteredOpps.map((opp) => {
+              const oppApps = myApplications.filter((a) => a.opportunityId === opp.id);
+              const topMatch = oppApps.length > 0 ? Math.max(...oppApps.map((a) => a.matchScore)) : 0;
+              const isOpen = opp.status === 'PUBLISHED';
+
+              return (
+                <div
+                  key={opp.id}
+                  className="rounded-lg border border-[#DBE8F7]/90 bg-white p-4 hover:border-slate-300 hover:shadow-xs transition flex flex-col justify-between"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant="indigo" size="sm">
+                            {opp.type}
+                          </Badge>
+                          <span className="text-[11px] text-[#52627A] font-medium">
+                            {opp.workplaceType || 'HYBRID'} · {opp.location}
+                          </span>
+                        </div>
+                        <h3 className="text-sm font-semibold text-[#15243D] mt-1">
+                          {opp.title}
+                        </h3>
                       </div>
-                      <h3 className="text-base font-bold text-slate-900 mt-1">
-                        {opp.title}
-                      </h3>
+
+                      <Badge variant={isOpen ? 'emerald' : 'slate'} size="sm">
+                        {opp.status}
+                      </Badge>
                     </div>
 
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                        opp.status === 'PUBLISHED' || opp.status === 'OPEN'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-slate-100 text-slate-600'
-                      }`}
+                    <p className="text-xs text-[#52627A] line-clamp-2 leading-relaxed">
+                      {opp.description}
+                    </p>
+
+                    {/* Benchmark Skills */}
+                    <div className="space-y-1">
+                      <span className="text-[10px] uppercase font-semibold tracking-wider text-[#52627A]">
+                        Required Benchmarks:
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {(opp.requiredSkills || []).length > 0 ? (
+                          (opp.requiredSkills || []).map((req) => (
+                            <span
+                              key={req.name}
+                              className="text-[10px] bg-slate-100 text-[#15243D] px-2 py-0.5 rounded font-medium"
+                            >
+                              {req.name}: <strong>{req.score}</strong>
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-[11px] text-[#52627A]">No specific benchmarks listed</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs text-[#52627A] pt-2 border-t border-[#DBE8F7]">
+                      <span className="font-semibold text-[#15243D]">{opp.stipend}</span>
+                      <span className="text-[11px]">
+                        {opp.openingsCount} Openings ·{' '}
+                        <strong className="text-[#1457D9]">
+                          {oppApps.length} Applicants
+                        </strong>{' '}
+                        {oppApps.length > 0 && `(Top Fit: ${topMatch}%)`}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Actions */}
+                  <div className="pt-3 mt-3 border-t border-[#DBE8F7] flex items-center justify-between gap-3">
+                    <button
+                      onClick={() =>
+                        onToggleStatus(
+                          opp.id,
+                          isOpen ? 'CLOSED' : 'PUBLISHED'
+                        )
+                      }
+                      className="text-xs font-medium text-[#52627A] hover:text-[#15243D] cursor-pointer"
                     >
-                      {opp.status}
-                    </span>
-                  </div>
+                      {isOpen ? 'Close Posting' : opp.status === 'OPEN' ? 'Publish Posting' : 'Reopen Posting'}
+                    </button>
 
-                  <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
-                    {opp.description}
-                  </p>
-
-                  {/* Benchmark Skills */}
-                  <div className="space-y-1 pt-1">
-                    <span className="text-[11px] font-semibold text-slate-500">
-                      Required Benchmarks:
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {opp.requiredSkills.map((req) => (
-                        <span
-                          key={req.name}
-                          className="text-[10px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-medium"
-                        >
-                          {req.name}: <strong>{req.score}</strong>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs text-slate-600 pt-2 border-t border-slate-100">
-                    <span className="font-bold text-slate-900">{opp.stipend}</span>
-                    <span>
-                      {opp.openingsCount} Openings ·{' '}
-                      <strong className="text-indigo-600">
-                        {oppApps.length} Applicants
-                      </strong>{' '}
-                      {oppApps.length > 0 && `(Top Fit: ${topMatch}%)`}
-                    </span>
+                    <Button
+                      id={`view-opportunity-candidates-${opp.id}`}
+                      variant="primary"
+                      size="sm"
+                      onClick={() => onNavigate('opportunity-candidates', opp.id)}
+                    >
+                      Inspect Candidates
+                      <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
+                    </Button>
                   </div>
                 </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
 
-                {/* Actions */}
-                <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between gap-3">
-                  <button
-                    onClick={() =>
-                      onToggleStatus(
-                        opp.id,
-                        opp.status === 'OPEN' || opp.status === 'PUBLISHED' ? 'CLOSED' : 'OPEN'
-                      )
-                    }
-                    className="text-xs font-semibold text-slate-600 hover:text-slate-900"
-                  >
-                    {opp.status === 'OPEN' || opp.status === 'PUBLISHED' ? 'Close Posting' : 'Reopen Posting'}
-                  </button>
-
-                  <button
-                    id={`view-opportunity-candidates-${opp.id}`}
-                    onClick={() => onNavigate('opportunity-candidates', opp.id)}
-                    className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs shadow-sm transition flex items-center space-x-1.5"
-                  >
-                    <span>Inspect Candidates</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Recent Applications Feed */}
+      {/* Recent Applications Feed Table */}
       {recentApplications.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <Card>
+          <div className="p-3 sm:p-3.5 border-b border-[#DBE8F7] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+              <h2 className="text-sm font-semibold text-[#15243D]">
                 Recent Candidate Submissions
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-[#52627A] mt-0.5">
                 Latest student applications submitted to {companyName}
               </p>
             </div>
-            <button
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => onNavigate('industry-pipeline')}
-              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 self-start sm:self-auto"
             >
-              View Full Pipeline →
-            </button>
+              View Full Pipeline
+              <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
+            </Button>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200 uppercase text-[10px]">
+              <thead className="bg-[#F8FBFE]/80 text-[#52627A] font-semibold border-b border-[#DBE8F7] uppercase text-[10px] tracking-wider">
                 <tr>
-                  <th className="py-2.5 px-3">Candidate</th>
-                  <th className="py-2.5 px-3">Target Opportunity</th>
-                  <th className="py-2.5 px-3">Deterministic Fit</th>
-                  <th className="py-2.5 px-3">Applied At</th>
-                  <th className="py-2.5 px-3">Current Status</th>
-                  <th className="py-2.5 px-3 text-right">Action</th>
+                  <th className="py-2.5 px-4">Candidate</th>
+                  <th className="py-2.5 px-4">Target Opportunity</th>
+                  <th className="py-2.5 px-4">Deterministic Fit</th>
+                  <th className="py-2.5 px-4">Applied At</th>
+                  <th className="py-2.5 px-4">Current Status</th>
+                  <th className="py-2.5 px-4 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {recentApplications.map((app) => (
-                  <tr key={app.id} className="hover:bg-slate-50/60 transition">
-                    <td className="py-2.5 px-3 font-bold text-slate-900">
+                  <tr key={app.id} className="hover:bg-[#F8FBFE] transition">
+                    <td className="py-2.5 px-4 font-semibold text-[#15243D]">
                       {app.studentName}
                     </td>
-                    <td className="py-2.5 px-3 text-slate-700">
+                    <td className="py-2.5 px-4 text-[#52627A]">
                       {app.opportunityTitle}
                     </td>
-                    <td className="py-2.5 px-3">
-                      <span className="font-bold text-indigo-700">
-                        {app.matchScore}%
-                      </span>
+                    <td className="py-2.5 px-4">
+                      <Badge variant="indigo" size="sm">
+                        {app.matchScore}% Fit
+                      </Badge>
                     </td>
-                    <td className="py-2.5 px-3 text-slate-500 text-[11px]">
+                    <td className="py-2.5 px-4 text-[#52627A] text-[11px]">
                       {new Date(app.appliedAt).toLocaleDateString()}
                     </td>
-                    <td className="py-2.5 px-3">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-700">
+                    <td className="py-2.5 px-4">
+                      <Badge
+                        variant={
+                          app.status === 'SELECTED'
+                            ? 'indigo'
+                            : app.status === 'SHORTLISTED'
+                            ? 'emerald'
+                            : app.status === 'INTERVIEW'
+                            ? 'blue'
+                            : app.status === 'REJECTED'
+                            ? 'rose'
+                            : 'slate'
+                        }
+                        size="sm"
+                      >
                         {app.status}
-                      </span>
+                      </Badge>
                     </td>
-                    <td className="py-2.5 px-3 text-right">
-                      <button
+                    <td className="py-2.5 px-4 text-right">
+                      <Button
+                        variant="ghost"
+                        size="sm"
                         onClick={() => onNavigate('opportunity-candidates', app.opportunityId)}
-                        className="text-indigo-600 hover:text-indigo-800 font-semibold"
                       >
                         Review
-                      </button>
+                      </Button>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </div>
+        </Card>
       )}
 
       {/* Opportunity Architect Creation Modal */}
@@ -426,6 +510,7 @@ export const IndustryDashboard: React.FC<IndustryDashboardProps> = ({
         isOpen={isArchitectOpen}
         onClose={() => setIsArchitectOpen(false)}
         onSave={onSaveOpportunity}
+        industryId={resolvedIndustryId}
       />
     </div>
   );

@@ -158,7 +158,8 @@ app.post('/api/ai/match-explanation', (req: Request, res: Response) => {
 // 6. Assessment API: Get published assessments (answer keys stripped)
 app.get('/api/assessments', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { demoAssessments } = await import('./src/data/demoData');
+    const { SkillBridgeStorage } = await import('./src/services/storageService');
+    const demoAssessments = SkillBridgeStorage.getAssessments();
     const { stripAnswerKeys } = await import('./src/lib/assessmentEngine');
     const published = demoAssessments.filter((a) => a.status === 'PUBLISHED');
     const sanitized = published.map(stripAnswerKeys);
@@ -171,7 +172,8 @@ app.get('/api/assessments', async (req: Request, res: Response, next: NextFuncti
 // 7. Assessment API: Get single published assessment (answer keys stripped)
 app.get('/api/assessments/:id', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { demoAssessments } = await import('./src/data/demoData');
+    const { SkillBridgeStorage } = await import('./src/services/storageService');
+    const demoAssessments = SkillBridgeStorage.getAssessments();
     const { stripAnswerKeys } = await import('./src/lib/assessmentEngine');
     const target = demoAssessments.find((a) => a.id === req.params.id && a.status === 'PUBLISHED');
     if (!target) {
@@ -194,7 +196,8 @@ app.post('/api/assessments/submit', async (req: Request, res: Response, next: Ne
       return res.status(401).json({ success: false, error: 'studentId is required' });
     }
 
-    const { demoAssessments } = await import('./src/data/demoData');
+    const { SkillBridgeStorage } = await import('./src/services/storageService');
+    const demoAssessments = SkillBridgeStorage.getAssessments();
     const { evaluateAssessment } = await import('./src/lib/assessmentEngine');
 
     const target = demoAssessments.find((a) => a.id === assessmentId);
