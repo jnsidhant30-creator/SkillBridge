@@ -24,6 +24,7 @@ import { ApplicationService } from '../../services/applicationService';
 import { StudentInterviewPlacementDetails } from './StudentInterviewPlacementDetails';
 import { StatCard } from '../common/ui/StatCard';
 import { Badge } from '../common/ui/Badge';
+import { openProtectedStorageFile } from '../../lib/storageFileHelper';
 
 interface StudentApplicationsViewProps {
  applications: Application[];
@@ -505,12 +506,28 @@ export const StudentApplicationsView: React.FC<StudentApplicationsViewProps> = (
  <div className="flex items-center space-x-2">
  <FileText className="w-4 h-4 text-[#1457D9] shrink-0" />
  <span className="font-medium text-[#15243D] truncate max-w-[240px]">
- {selectedApp.resumeUrl
+ {selectedApp.resumeStoragePath
+ ? selectedApp.resumeStoragePath.split('/').pop() || 'Resume_Document.pdf'
+ : selectedApp.resumeUrl
  ? selectedApp.resumeUrl.split('/').pop() || 'Resume_Document.pdf'
  : 'Verified Student Dossier Profile'}
  </span>
  </div>
- {selectedApp.resumeUrl && (
+ {selectedApp.resumeStoragePath ? (
+ <button
+ type="button"
+ onClick={() => {
+ void openProtectedStorageFile({
+ storagePath: selectedApp.resumeStoragePath,
+ fallbackUrl: selectedApp.resumeUrl,
+ });
+ }}
+ className="text-[#1457D9] hover:text-[#1457D9] font-semibold inline-flex items-center space-x-1"
+ >
+ <span>View</span>
+ <ExternalLink className="w-3 h-3" />
+ </button>
+ ) : selectedApp.resumeUrl && /^https?:\/\//i.test(selectedApp.resumeUrl) && (
  <a
  href={selectedApp.resumeUrl}
  target="_blank"

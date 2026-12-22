@@ -14,7 +14,8 @@ import {
 import { Student } from '../types/user';
 import { SkillBridgeStorage } from './storageService';
 import { db, app } from '../lib/firebase';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { isUnitTestFixtureMode } from '../lib/runtimeMode';
+import { collection, doc, getDoc, getDocs, limit, query, setDoc, where } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 
 /**
@@ -302,6 +303,19 @@ export class PassportService {
     studentId: string,
     isPublic: boolean = true
   ): Promise<PublicPassport> {
+    if (!isUnitTestFixtureMode()) {
+      if (!auth?.currentUser) {
+        throw new Error('Authentication required to publish public passport.');
+      }
+      const functions = getFunctions();
+      const fn = httpsCallable<
+        { isPublic: boolean },
+        { success: boolean; passportId: string; passport: PublicPassport }
+      >(functions, 'publishPublicPassport');
+      const result = await fn({ isPublic });
+      return result.data.passport;
+    }
+
     const student = SkillBridgeStorage.getStudentById(studentId);
     if (!student) {
       throw new Error(`Student ${studentId} not found`);
@@ -311,19 +325,6 @@ export class PassportService {
     const settings = SkillBridgeStorage.getPassportSettings(studentId);
     settings.isPublic = isPublic;
     SkillBridgeStorage.savePassportSettings(studentId, settings);
-
-    if (auth?.currentUser) {
-      const functions = getFunctions();
-      const fn = httpsCallable<
-        { isPublic: boolean },
-        { success: boolean; passportId: string; passport: PublicPassport }
-      >(
-        functions,
-        'publishPublicPassport'
-      );
-      const result = await fn({ isPublic });
-      return result.data.passport;
-    }
 
     // Generate sanitized passport
     const sanitized = this.sanitizeStudentForPassport(student, { isPublic, settings });
@@ -337,38 +338,24 @@ export class PassportService {
  * If isPublic is false, public access is rejected (returns null).
  */
  static async getPublicPassport(studentId: string): Promise<PublicPassport | null> {
- // Check if public passport already exists in storage
+ if (!isUnitTestFixtureMode()) {
+ if (!db) return null;
+ const snap = await getDoc(doc(db, 'publicPassports', studentId));
+ if (!snap.exists()) return null;
+ const passport = snap.data() as PublicPassport;
+ return passport.isPublic ? passport : null;
+ }
+
+ // Unit-test fixture mode
  let passport = SkillBridgeStorage.getPublicPassport(studentId);
-
-if (!passport && db && import.meta.env.MODE !== 'test') {
-try {
-const snap = await getDoc(doc(db, 'publicPassports', studentId));
-if (snap.exists()) {
-passport = snap.data() as PublicPassport;
-}
-} catch (err: any) {
-console.warn('[PassportService] Public passport Firestore lookup:', err?.code || err?.message);
-}
-}
-
  if (!passport) {
- // Auto-publish if student exists and settings allow
  const student = SkillBridgeStorage.getStudentById(studentId);
  if (student) {
  passport = this.sanitizeStudentForPassport(student);
  SkillBridgeStorage.savePublicPassport(passport);
  }
  }
-
- if (!passport) {
- return null;
- }
-
- // Privacy barrier: If marked private, public callers cannot view
- if (!passport.isPublic) {
- return null;
- }
-
+ if (!passport || !passport.isPublic) return null;
  return passport;
  }
 
@@ -382,18 +369,48 @@ console.warn('[PassportService] Public passport Firestore lookup:', err?.code ||
  projects: Project[];
  verifiedCertifications: PassportVerifiedCertification[];
  }> {
- let student = SkillBridgeStorage.getStudentById(studentId);
- if (!student && db && import.meta.env.MODE !== 'test') {
- try {
- const snap = await getDoc(doc(db, 'students', studentId));
- if (snap.exists()) {
- student = snap.data() as Student;
- SkillBridgeStorage.cacheStudent(student);
+ if (!isUnitTestFixtureMode()) {
+ if (!db) throw new Error('Firestore unavailable: Unable to load passport.');
+ const [stuSnap, passSnap, projSnap, certSnap] = await Promise.all([
+ getDoc(doc(db, 'students', studentId)),
+ getDoc(doc(db, 'publicPassports', studentId)),
+ getDocs(query(collection(db, 'projects'), where('studentId', '==', studentId), limit(50))),
+ getDocs(
+ query(
+ collection(db, 'certifications'),
+ where('studentId', '==', studentId),
+ where('status', '==', 'VERIFIED'),
+ limit(50)
+ )
+ ),
+ ]);
+ if (!stuSnap.exists()) {
+ throw new Error(`Student ${studentId} not found`);
  }
- } catch (err: any) {
- console.warn('[PassportService] Student profile Firestore lookup:', err?.code || err?.message);
+ const student = stuSnap.data() as Student;
+ const publicPassport = passSnap.exists() ? (passSnap.data() as PublicPassport) : null;
+ const projects = projSnap.docs.map((d) => d.data() as Project);
+ const certs = certSnap.docs.map((d) => d.data() as any);
+ const verifiedCertifications: PassportVerifiedCertification[] = certs.map((c) => ({
+ id: c.id,
+ name: c.name,
+ issuingOrganization: c.issuingOrganization,
+ credentialId: c.credentialId,
+ issueDate: c.issueDate,
+ expiryDate: c.expiryDate,
+ credentialUrl: c.credentialUrl,
+ verifiedAt: c.verifiedAt || c.updatedAt,
+ verifiedBy: c.verifiedBy,
+ status: 'VERIFIED',
+ }));
+ const settings: StudentPassportSettings = {
+ ...SkillBridgeStorage.getPassportSettings(studentId),
+ isPublic: publicPassport ? Boolean(publicPassport.isPublic) : false,
+ };
+ return { student, settings, publicPassport, projects, verifiedCertifications };
  }
- }
+
+ const student = SkillBridgeStorage.getStudentById(studentId);
  if (!student) {
  throw new Error(`Student ${studentId} not found`);
  }
@@ -440,6 +457,11 @@ console.warn('[PassportService] Public passport Firestore lookup:', err?.code ||
  isPublic: boolean,
  studentOverride?: Student
  ): Promise<boolean> {
+ if (!isUnitTestFixtureMode()) {
+ await this.publishPublicPassport(studentId, isPublic);
+ return true;
+ }
+
  const settings = SkillBridgeStorage.getPassportSettings(studentId);
  settings.isPublic = isPublic;
  SkillBridgeStorage.savePassportSettings(studentId, settings);

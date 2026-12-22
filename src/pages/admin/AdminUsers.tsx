@@ -25,6 +25,7 @@ import { AdminStatCard } from '../../components/admin/AdminStatCard';
 import { AdminConfirmDialog } from '../../components/admin/AdminConfirmDialog';
 import { AdminLoadingState } from '../../components/admin/AdminLoadingState';
 import { useFirebaseAuth } from '../../context/AuthContext';
+import { AdminActionBanner, AdminBannerState } from '../../components/admin/AdminActionBanner';
 
 export const AdminUsers: React.FC = () => {
   const { currentUser } = useFirebaseAuth();
@@ -40,6 +41,7 @@ export const AdminUsers: React.FC = () => {
   const [actionLoading, setActionLoading] = useState(false);
   const [selectedUser, setSelectedUser] = useState<AdminUserRecord | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [banner, setBanner] = useState<AdminBannerState | null>(null);
 
   const loadUsers = async () => {
     setLoading(true);
@@ -63,21 +65,54 @@ export const AdminUsers: React.FC = () => {
     loadUsers();
   }, [roleFilter, statusFilter, search]);
 
-  const handleConfirmAction = async (reason?: string) => {
-    if (!actionTarget || !actionType) return;
+  const executeUserStatusAction = async (
+    target: AdminUserRecord,
+    type: 'suspend' | 'activate',
+    reason?: string
+  ) => {
     setActionLoading(true);
+    setBanner(null);
     try {
       const actorUid = currentUser?.uid || 'admin';
-      const newStatus = actionType === 'suspend' ? 'SUSPENDED' : 'ACTIVE';
-      await AdminService.updateUserAccountStatus(actionTarget.uid, newStatus, actorUid, reason);
+      const newStatus = type === 'suspend' ? 'SUSPENDED' : 'ACTIVE';
+      const res = await AdminService.updateUserAccountStatus(target.uid, newStatus, actorUid, reason);
+      if (res.success && res.partialSuccess) {
+        setBanner({
+          type: 'warning',
+          message: `Account status saved for "${target.email}", but Auth sync was incomplete: ${res.warning}`,
+          onRetry: () => executeUserStatusAction(target, type, reason),
+        });
+        await loadUsers();
+      } else if (res.success) {
+        setBanner({
+          type: 'success',
+          message: `Account "${target.email}" updated to ${newStatus}.`,
+        });
+        await loadUsers();
+      } else {
+        setBanner({
+          type: 'error',
+          message: res.error || 'Failed to update account status.',
+          onRetry: () => executeUserStatusAction(target, type, reason),
+        });
+      }
       setActionType(null);
       setActionTarget(null);
-      await loadUsers();
-    } catch (err) {
+    } catch (err: any) {
       console.error('[AdminUsers] Action failed:', err);
+      setBanner({
+        type: 'error',
+        message: err?.message || 'Failed to update account status.',
+        onRetry: () => executeUserStatusAction(target, type, reason),
+      });
     } finally {
       setActionLoading(false);
     }
+  };
+
+  const handleConfirmAction = async (reason?: string) => {
+    if (!actionTarget || !actionType) return;
+    await executeUserStatusAction(actionTarget, actionType, reason);
   };
 
   const columns: Column<AdminUserRecord>[] = [
@@ -204,6 +239,8 @@ export const AdminUsers: React.FC = () => {
           </button>
         </div>
       )}
+
+      <AdminActionBanner banner={banner} onDismiss={() => setBanner(null)} />
 
             {/* 4 User Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">

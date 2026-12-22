@@ -23,14 +23,34 @@ function setup(t) {
     const collection = {
       doc(id = String(++sequence)) {
         const path = name + '/' + id;
-        return { path, get: async () => snapshot(path) };
+        return {
+          path,
+          id,
+          get: async () => snapshot(path),
+          async set(data, options) {
+            if (options?.merge && records.has(path)) {
+              records.set(path, { ...records.get(path), ...data });
+            } else {
+              records.set(path, data);
+            }
+          },
+          async delete() {
+            records.delete(path);
+          },
+        };
       },
       where(key, op, value) { filters.push([key, value]); return collection; },
       limit() { return collection; },
       async get() {
-        const found = [...records].some(([path, record]) =>
-          path.startsWith(name + '/') && filters.every(([key, value]) => record[key] === value));
-        return { empty: !found };
+        const docs = [...records]
+          .filter(([path, record]) =>
+            path.startsWith(name + '/') && filters.every(([key, value]) => record[key] === value))
+          .map(([path, record]) => ({
+            id: path.slice(name.length + 1),
+            exists: true,
+            data: () => record,
+          }));
+        return { empty: docs.length === 0, docs };
       },
       async add(value) { records.set(collection.doc().path, value); },
     };
@@ -74,6 +94,9 @@ test('student submits a project, recruiter reviews and shortlists, history is re
   assert.ok(saved.matchScore > 0);
   assert.deepEqual(saved.statusHistory.map(entry => entry.status), ['APPLIED', 'UNDER_REVIEW', 'SHORTLISTED']);
   assert.equal(records.get('opportunities/intern').appliedCount, 1);
+  assert.equal(records.get('storageAccessGrants/student_company')?.active, true);
+  await advance('REJECTED');
+  assert.equal(records.has('storageAccessGrants/student_company'), false);
 });
 
 test('optional attachments are omitted and a second application cannot increment the count', async t => {

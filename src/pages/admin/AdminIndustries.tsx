@@ -26,6 +26,8 @@ import { AdminStatCard } from '../../components/admin/AdminStatCard';
 import { AdminConfirmDialog } from '../../components/admin/AdminConfirmDialog';
 import { AdminLoadingState } from '../../components/admin/AdminLoadingState';
 import { useFirebaseAuth } from '../../context/AuthContext';
+import { sanitizeExternalUrl } from '../../lib/urlSafety';
+import { AdminActionBanner, AdminBannerState } from '../../components/admin/AdminActionBanner';
 
 export const AdminIndustries: React.FC = () => {
   const { currentUser } = useFirebaseAuth();
@@ -55,6 +57,7 @@ export const AdminIndustries: React.FC = () => {
   const [formError, setFormError] = useState('');
   const [formSubmitting, setFormSubmitting] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [banner, setBanner] = useState<AdminBannerState | null>(null);
 
   const loadIndustries = async () => {
     setLoading(true);
@@ -106,28 +109,62 @@ export const AdminIndustries: React.FC = () => {
     }
   };
 
-  const handleConfirmAction = async (reason?: string) => {
-    if (!actionTarget || !actionType) return;
+  const executeIndustryAction = async (
+    target: AdminIndustryRecord,
+    type: 'approve' | 'reject' | 'suspend' | 'reactivate',
+    reason?: string
+  ) => {
     setActionLoading(true);
+    setBanner(null);
     try {
       const actorUid = currentUser?.uid || 'admin';
-      if (actionType === 'approve') {
-        await AdminService.approveIndustry(actionTarget.id, actorUid, reason);
-      } else if (actionType === 'reject') {
-        await AdminService.rejectIndustry(actionTarget.id, actorUid, reason || '');
-      } else if (actionType === 'suspend') {
-        await AdminService.suspendIndustry(actionTarget.id, actorUid, reason || '');
-      } else if (actionType === 'reactivate') {
-        await AdminService.reactivateIndustry(actionTarget.id, actorUid);
+      const targetUid = target.userId || target.id;
+      const res =
+        type === 'approve'
+          ? await AdminService.approveIndustry(target.id, actorUid, reason, targetUid)
+          : type === 'reject'
+          ? await AdminService.rejectIndustry(target.id, actorUid, reason || '', targetUid)
+          : type === 'suspend'
+          ? await AdminService.suspendIndustry(target.id, actorUid, reason || '', targetUid)
+          : await AdminService.reactivateIndustry(target.id, actorUid, targetUid);
+
+      if (res.success && res.partialSuccess) {
+        setBanner({
+          type: 'warning',
+          message: `Updated "${target.companyName}", but synchronization was partial: ${res.warning}`,
+          onRetry: () => executeIndustryAction(target, type, reason),
+        });
+        await loadIndustries();
+      } else if (res.success) {
+        setBanner({
+          type: 'success',
+          message: `Updated partner "${target.companyName}" (${type}).`,
+        });
+        await loadIndustries();
+      } else {
+        setBanner({
+          type: 'error',
+          message: res.error || 'Industry action failed. Please try again.',
+          onRetry: () => executeIndustryAction(target, type, reason),
+        });
       }
       setActionType(null);
       setActionTarget(null);
-      await loadIndustries();
-    } catch (err) {
+    } catch (err: any) {
       console.error('[AdminIndustries] Action failed:', err);
+      setBanner({
+        type: 'error',
+        message: err?.message || 'Industry action failed.',
+        onRetry: () => executeIndustryAction(target, type, reason),
+      });
     } finally {
       setActionLoading(false);
     }
+  };
+
+  const handleConfirmAction = async (reason?: string) => {
+    if (!actionTarget || !actionType) return;
+    await executeIndustryAction(actionTarget, actionType, reason);
   };
 
   const columns: Column<AdminIndustryRecord>[] = [
@@ -143,11 +180,11 @@ export const AdminIndustries: React.FC = () => {
           <div>
             <div className="font-bold text-[#15243D] flex items-center gap-1.5">
               <span>{ind.companyName}</span>
-              {ind.website && (
+              {sanitizeExternalUrl(ind.website, true) && (
                 <a
-                  href={ind.website.startsWith('http') ? ind.website : `https://${ind.website}`}
+                  href={sanitizeExternalUrl(ind.website, true)!}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
                   className="text-[#52627A] hover:text-[#1457D9]"
                 >
@@ -283,6 +320,8 @@ export const AdminIndustries: React.FC = () => {
           </button>
         </div>
       )}
+
+      <AdminActionBanner banner={banner} onDismiss={() => setBanner(null)} />
 
             {/* 4 Industry Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">

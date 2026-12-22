@@ -7,7 +7,7 @@ import {
 import { Student } from '../types/user';
 import { evaluateAssessment, stripAnswerKeys } from '../lib/assessmentEngine';
 import { SkillBridgeStorage } from './storageService';
-import { auth, db } from '../lib/firebase';
+import { app, auth, db } from '../lib/firebase';
 import {
  collection,
  doc,
@@ -16,6 +16,7 @@ import {
  query,
  where,
 } from 'firebase/firestore';
+import { getFunctions, httpsCallable } from 'firebase/functions';
 
 export interface SubmitAssessmentParams {
  assessmentId: string;
@@ -57,33 +58,27 @@ export const AssessmentService = {
  * Students NEVER receive answer keys prior to submission.
  */
  async getPublishedAssessments(): Promise<ClientAssessment[]> {
- let rawAssessments: Assessment[] = [];
-
- if (db) {
+ if (auth?.currentUser && app) {
  try {
- const q = query(
- collection(db, 'assessments'),
- where('status', '==', 'PUBLISHED')
+ const callable = httpsCallable<Record<string, never>, { assessments: ClientAssessment[] }>(
+ getFunctions(app),
+ 'getPublishedAssessmentsAuthoritative'
  );
- const snap = await getDocs(q);
- if (!snap.empty) {
- rawAssessments = snap.docs.map((d) => ({
- id: d.id,
- ...(d.data() as Omit<Assessment, 'id'>),
- }));
+ const res = await callable({});
+ if (Array.isArray(res.data?.assessments)) {
+ return res.data.assessments;
  }
- } catch (err) {
- console.warn('[AssessmentService] Firestore query notice:', err);
+ } catch (err: any) {
+ console.warn('[AssessmentService] Authoritative assessments callable notice:', err?.message || err);
+ if (import.meta.env.MODE !== 'test') {
+ throw err;
+ }
  }
  }
 
- if (rawAssessments.length === 0) {
- rawAssessments = SkillBridgeStorage.getAssessments().filter(
+ const rawAssessments = SkillBridgeStorage.getAssessments().filter(
  (a) => a.status === 'PUBLISHED'
  );
- }
-
- // Strictly strip all answer keys
  return rawAssessments.map(stripAnswerKeys);
  },
 
@@ -105,28 +100,14 @@ export const AssessmentService = {
  throw new Error('Assessment ID is required.');
  }
 
- let assessment: Assessment | undefined;
-
- if (db) {
- try {
- const docRef = doc(db, 'assessments', assessmentId);
- const snap = await getDoc(docRef);
- if (snap.exists()) {
- const data = snap.data() as Omit<Assessment, 'id'>;
- if (data.status === 'PUBLISHED') {
- assessment = { ...data, id: snap.id };
- }
- }
- } catch (err) {
- console.warn('[AssessmentService] Firestore get notice:', err);
- }
+ if (auth?.currentUser && app) {
+ const list = await this.getPublishedAssessments();
+ return list.find((a) => a.id === assessmentId) || null;
  }
 
- if (!assessment) {
- assessment = SkillBridgeStorage.getAssessments().find(
+ const assessment = SkillBridgeStorage.getAssessments().find(
  (a) => a.id === assessmentId && a.status === 'PUBLISHED'
  );
- }
 
  if (!assessment) {
  return null;
@@ -159,23 +140,26 @@ export const AssessmentService = {
  throw new Error('Answers array is required.');
  }
 
- // Fetch authoritative full assessment (with answer keys)
- let fullAssessment: Assessment | undefined;
+ // Always grade via server-authoritative Cloud Function when Firebase Auth session is active
+ if (auth?.currentUser && app) {
+ const callable = httpsCallable<SubmitAssessmentParams, { success: boolean; result: AssessmentResult }>(
+ getFunctions(app),
+ 'submitAssessmentAuthoritative'
+ );
+ const response = await callable({ assessmentId, answers });
+ if (!response.data?.result) {
+ throw new Error('Assessment evaluation failed to return a result.');
+ }
+ SkillBridgeStorage.saveAssessmentResult(response.data.result);
+ return response.data.result;
+ }
 
- if (db) {
- try {
- const snap = await getDoc(doc(db, 'assessments', assessmentId));
- if (snap.exists()) {
- fullAssessment = { id: snap.id, ...(snap.data() as Omit<Assessment, 'id'>) };
- }
- } catch (e) {
- console.warn('[AssessmentService] Authoritative assessment fetch notice:', e);
- }
+ // Local/offline unit-test cache evaluation (strictly when unauthenticated in test/local storage mode)
+ if (import.meta.env.MODE !== 'test') {
+ throw new Error('Authentication required: Sign in to submit skill assessments.');
  }
 
- if (!fullAssessment) {
- fullAssessment = SkillBridgeStorage.getAssessments().find((a) => a.id === assessmentId);
- }
+ const fullAssessment = SkillBridgeStorage.getAssessments().find((a) => a.id === assessmentId);
 
  if (!fullAssessment) {
  throw new Error(`Assessment "${assessmentId}" not found.`);
@@ -202,11 +186,6 @@ export const AssessmentService = {
 
  // Save authoritative result
  SkillBridgeStorage.saveAssessmentResult(result);
-
- // Note: Per Phase 2B Section 11 & 12:
- // Assessment results provide evidence of competency.
- // They do NOT automatically mark skills as verified: true,
- // and do NOT mutate student.isVerified.
 
  return result;
  },

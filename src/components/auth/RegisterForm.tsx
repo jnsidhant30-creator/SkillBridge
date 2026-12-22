@@ -8,6 +8,9 @@ import {
   AlertCircle,
   Loader2,
   ArrowRight,
+  Building2,
+  Briefcase,
+  CheckCircle2,
 } from 'lucide-react';
 import { useFirebaseAuth } from '../../context/AuthContext';
 import { navigateTo } from '../../utils/navigation';
@@ -24,6 +27,11 @@ interface RegisterFormProps {
 export const RegisterForm: React.FC<RegisterFormProps> = ({ onSuccess, onNavigateLogin }) => {
   const { signUpWithEmail, signInWithGoogle, refreshClaims } = useFirebaseAuth();
 
+  const [accountType, setAccountType] = useState<'STUDENT' | 'INSTITUTION' | 'INDUSTRY'>('STUDENT');
+  const [organizationName, setOrganizationName] = useState('');
+  const [organizationCode, setOrganizationCode] = useState('');
+  const [organizationError, setOrganizationError] = useState('');
+  const [pendingNotice, setPendingNotice] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -73,6 +81,17 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSuccess, onNavigat
     if (password !== confirmPassword) {
       setConfirmPasswordError('Passwords do not match.');
       valid = false;
+    }
+
+    if (accountType !== 'STUDENT' && (!organizationName.trim() || organizationName.trim().length < 2)) {
+      setOrganizationError(
+        accountType === 'INSTITUTION'
+          ? 'Please enter the official institution name.'
+          : 'Please enter the organization or company name.'
+      );
+      valid = false;
+    } else {
+      setOrganizationError('');
     }
 
     if (!termsAccepted) {
@@ -133,44 +152,90 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSuccess, onNavigat
           const batch = writeBatch(db as any);
           const now = serverTimestamp();
 
-          // 1. Authoritative users/{uid} document (strictly STUDENT role, APPROVED)
-          batch.set(doc(db as any, 'users', uid), {
-            role: 'STUDENT',
-            approvalStatus: 'APPROVED',
-            createdAt: now,
-            email: email.trim(),
-          });
+          if (accountType === 'STUDENT') {
+            // 1. Authoritative users/{uid} document (strictly STUDENT role, APPROVED)
+            batch.set(doc(db as any, 'users', uid), {
+              role: 'STUDENT',
+              approvalStatus: 'APPROVED',
+              createdAt: now,
+              email: email.trim(),
+            });
 
-          // 2. Authoritative students/{uid} profile document
-          batch.set(doc(db as any, 'students', uid), {
-            uid: uid,
-            fullName: name.trim(),
-            email: email.trim(),
-            phone: '',
-            institutionId: '',
-            institutionName: '',
-            registrationNumber: '',
-            department: '',
-            degree: '',
-            branch: '',
-            section: '',
-            location: '',
-            interests: [],
-            bio: '',
-            profilePhotoUrl: '',
-            skills: [],
-            certifications: [],
-            projects: [],
-            experience: [],
-            github: '',
-            linkedin: '',
-            portfolio: '',
-            resumeUrl: '',
-            readinessScore: 0,
-            profileCompletion: 20,
-            createdAt: now,
-            updatedAt: now,
-          });
+            // 2. Authoritative students/{uid} profile document
+            batch.set(doc(db as any, 'students', uid), {
+              uid: uid,
+              fullName: name.trim(),
+              email: email.trim(),
+              phone: '',
+              institutionId: '',
+              institutionName: '',
+              registrationNumber: '',
+              department: '',
+              degree: '',
+              branch: '',
+              section: '',
+              location: '',
+              interests: [],
+              bio: '',
+              profilePhotoUrl: '',
+              skills: [],
+              certifications: [],
+              projects: [],
+              experience: [],
+              github: '',
+              linkedin: '',
+              portfolio: '',
+              resumeUrl: '',
+              readinessScore: 0,
+              profileCompletion: 20,
+              createdAt: now,
+              updatedAt: now,
+            });
+          } else {
+            // Organization signup enters strict PENDING approval workflow (never auto-verified by email domain)
+            const orgName = organizationName.trim();
+            batch.set(doc(db as any, 'users', uid), {
+              role: accountType,
+              approvalStatus: 'PENDING',
+              organizationRecordId: uid,
+              createdAt: now,
+              email: email.trim(),
+            });
+
+            if (accountType === 'INSTITUTION') {
+              batch.set(doc(db as any, 'institutions', uid), {
+                id: uid,
+                userId: uid,
+                name: orgName,
+                contactName: name.trim(),
+                email: email.trim(),
+                officialEmail: email.trim(),
+                status: 'PENDING_APPROVAL',
+                approvalStatus: 'PENDING',
+                verificationStatus: 'PENDING',
+                verified: false,
+                submittedRegistrationRef: organizationCode.trim(),
+                createdAt: now,
+                updatedAt: now,
+              });
+            } else {
+              batch.set(doc(db as any, 'industries', uid), {
+                id: uid,
+                userId: uid,
+                companyName: orgName,
+                name: orgName,
+                contactName: name.trim(),
+                email: email.trim(),
+                status: 'PENDING_APPROVAL',
+                approvalStatus: 'PENDING',
+                verificationStatus: 'PENDING',
+                verified: false,
+                submittedRegistrationRef: organizationCode.trim(),
+                createdAt: now,
+                updatedAt: now,
+              });
+            }
+          }
 
           await batch.commit();
         } catch (batchErr: any) {
@@ -185,6 +250,11 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSuccess, onNavigat
         }
 
         await refreshClaims();
+        if (accountType !== 'STUDENT') {
+          setPendingNotice(
+            `Your ${accountType === 'INSTITUTION' ? 'institution' : 'employer'} registration is pending manual platform administrator verification.`
+          );
+        }
         if (onSuccess) {
           onSuccess();
         }
@@ -220,7 +290,100 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSuccess, onNavigat
         </div>
       )}
 
+      {pendingNotice && (
+        <div
+          role="status"
+          className="mb-5 p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-start space-x-2.5 text-xs text-emerald-800 shadow-sm"
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" />
+          <div className="flex-1 font-medium">{pendingNotice}</div>
+        </div>
+      )}
+
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
+        {/* Account Role Selection */}
+        <div>
+          <label className="block text-xs font-bold text-slate-700 mb-1.5">
+            Account Type
+          </label>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: 'STUDENT', label: 'Student', icon: UserIcon },
+                { id: 'INSTITUTION', label: 'Institution', icon: Building2 },
+                { id: 'INDUSTRY', label: 'Employer', icon: Briefcase },
+              ] as const
+            ).map((opt) => {
+              const Icon = opt.icon;
+              const active = accountType === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setAccountType(opt.id);
+                    setOrganizationError('');
+                    setPendingNotice('');
+                  }}
+                  className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-md border text-xs font-semibold transition-colors ${
+                    active
+                      ? 'bg-[#EAF4FF] border-[#1457D9] text-[#1457D9]'
+                      : 'bg-white border-[#DBE8F7] text-[#52627A] hover:bg-[#F8FBFE]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          {accountType !== 'STUDENT' && (
+            <p className="mt-1.5 text-[11px] text-[#52627A]">
+              Organization accounts require manual Platform Admin review before access is activated.
+            </p>
+          )}
+        </div>
+
+        {accountType !== 'STUDENT' && (
+          <div className="space-y-3 p-3 rounded-md bg-[#F8FBFE] border border-[#DBE8F7]">
+            <div>
+              <label htmlFor="reg-org-name-field" className="block text-xs font-bold text-slate-700 mb-1">
+                {accountType === 'INSTITUTION' ? 'Institution Name' : 'Company / Organization Name'}
+              </label>
+              <input
+                id="reg-org-name-field"
+                type="text"
+                required
+                value={organizationName}
+                onChange={(e) => {
+                  setOrganizationName(e.target.value);
+                  if (organizationError) setOrganizationError('');
+                }}
+                placeholder={accountType === 'INSTITUTION' ? 'e.g. Indian Institute of Technology Madras' : 'e.g. Acme Systems Pvt Ltd'}
+                className="w-full bg-white border border-[#DBE8F7] focus:border-[#1457D9] rounded-md px-3 py-2 text-xs text-[#15243D] focus:outline-none"
+              />
+              {organizationError && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">{organizationError}</p>
+              )}
+            </div>
+            <div>
+              <label htmlFor="reg-org-code-field" className="block text-xs font-bold text-slate-700 mb-1">
+                {accountType === 'INSTITUTION'
+                  ? 'AISHE / AICTE Code (Optional — verified manually)'
+                  : 'CIN / Official Website Domain (Optional — verified manually)'}
+              </label>
+              <input
+                id="reg-org-code-field"
+                type="text"
+                value={organizationCode}
+                onChange={(e) => setOrganizationCode(e.target.value)}
+                placeholder={accountType === 'INSTITUTION' ? 'e.g. U-0456' : 'e.g. acme.example'}
+                className="w-full bg-white border border-[#DBE8F7] focus:border-[#1457D9] rounded-md px-3 py-2 text-xs text-[#15243D] focus:outline-none"
+              />
+            </div>
+          </div>
+        )}
+
         {/* Full Name */}
         <div>
           <label htmlFor="reg-name-field" className="block text-xs font-bold text-slate-700 mb-1.5">

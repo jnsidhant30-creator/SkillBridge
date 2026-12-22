@@ -9,6 +9,8 @@
     "build:full": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
     "start": "node dist/server.cjs",
     "test": "vitest run",
+    "test:unit": "vitest run",
+    "test:emulators": "firebase emulators:exec --only auth,firestore,storage,functions --project demo-skillbridge \"npx vitest run --no-file-parallelism src/__tests__/firestore_security.test.ts src/__tests__/storage_security.test.ts src/__tests__/functions_security.test.ts src/__tests__/rollout_blockers.test.ts src/__tests__/directory_projection.test.ts src/__tests__/registration_architecture.test.ts src/__tests__/p0_remediation_security.test.ts src/__tests__/p1_residual_p0_closure.test.ts src/__tests__/p1_end_to_end_workflows.test.ts\"",
     "test:security": "firebase emulators:exec --only auth,firestore,storage --project demo-skillbridge \"npx vitest run src/__tests__/firestore_security.test.ts src/__tests__/registration_architecture.test.ts src/__tests__/storage_security.test.ts\"",
     "test:emulator": "firebase emulators:exec --only auth,firestore --project demo-skillbridge \"npx vitest run\"",
     "test:load": "node load-tests/run-load-loop.cjs",

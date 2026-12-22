@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
  AlertCircle,
  Award,
@@ -28,7 +28,9 @@ import { ScheduleInterviewModal } from './ScheduleInterviewModal';
 import { ExtendPlacementOfferModal } from './ExtendPlacementOfferModal';
 import { InterviewService } from '../../services/interviewService';
 import { PlacementService } from '../../services/placementService';
-import { SkillBridgeStorage } from '../../services/storageService';
+import { openProtectedStorageFile } from '../../lib/storageFileHelper';
+import { Interview, Placement } from '../../types/placement';
+import { sanitizeExternalUrl } from '../../lib/urlSafety';
 
 interface CandidateDossierModalProps {
  application: Application;
@@ -105,12 +107,30 @@ export const CandidateDossierModal: React.FC<CandidateDossierModalProps> = ({
  const [aiSynthesis, setAiSynthesis] = useState<string | null>(null);
  const [isSynthesizing, setIsSynthesizing] = useState(false);
  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'SKILLS' | 'HISTORY' | 'RECRUITMENT'>('OVERVIEW');
- const [showScheduleModal, setShowScheduleModal] = useState(false);
- const [showOfferModal, setShowOfferModal] = useState(false);
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const [showOfferModal, setShowOfferModal] = useState(false);
+  const [interviews, setInterviews] = useState<Interview[]>([]);
+  const [placement, setPlacement] = useState<Placement | undefined>(undefined);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [rescheduleTargetId, setRescheduleTargetId] = useState<string | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState('');
 
- // Load active interview & placement records
- const interviews = InterviewService.getApplicationInterviews(application.id, 'INDUSTRY', application.industryId);
- const placement = SkillBridgeStorage.getPlacementByApplication(application.id);
+  const loadRecruitmentDetails = async () => {
+    try {
+      const [intList, plc] = await Promise.all([
+        InterviewService.fetchApplicationInterviews(application.id, 'INDUSTRY', application.industryId),
+        PlacementService.fetchPlacementByApplication(application.id, 'INDUSTRY', application.industryId),
+      ]);
+      setInterviews(intList);
+      setPlacement(plc);
+    } catch (err: any) {
+      setActionError(err?.message || 'Unable to load interview or placement records.');
+    }
+  };
+
+  useEffect(() => {
+    loadRecruitmentDetails();
+  }, [application.id, application.industryId, application.status]);
 
  const allowedTransitions = getAllowedTransitions(application.status, 'INDUSTRY');
  const isTerminal = isTerminalApplicationStatus(application.status);
@@ -149,12 +169,26 @@ aria-label="Candidate Dossier"
 className="bg-white rounded-lg max-w-3xl w-full p-6 shadow-md border border-[#DBE8F7] max-h-[92vh] overflow-y-auto space-y-5 text-xs"
 >
  {((application.projectUrl && /^https?:\/\//i.test(application.projectUrl)) ||
+ application.resumeStoragePath ||
  (application.resumeUrl && /^https?:\/\//i.test(application.resumeUrl))) && (
  <div className="flex flex-wrap items-center gap-4 pb-2 border-b border-[#DBE8F7]">
  {application.projectUrl && /^https?:\/\//i.test(application.projectUrl) && (
  <a className="font-semibold text-[#1457D9] hover:text-[#1048B8] underline" href={application.projectUrl} target="_blank" rel="noopener noreferrer">View submitted project</a>
  )}
- {application.resumeUrl && /^https?:\/\//i.test(application.resumeUrl) && (
+ {application.resumeStoragePath ? (
+ <button
+ type="button"
+ onClick={() => {
+ void openProtectedStorageFile({
+ storagePath: application.resumeStoragePath,
+ fallbackUrl: application.resumeUrl,
+ });
+ }}
+ className="font-semibold text-[#1457D9] hover:text-[#1048B8] underline"
+ >
+ View submitted resume
+ </button>
+ ) : application.resumeUrl && /^https?:\/\//i.test(application.resumeUrl) && (
  <a className="font-semibold text-[#1457D9] hover:text-[#1048B8] underline" href={application.resumeUrl} target="_blank" rel="noopener noreferrer">View submitted resume</a>
  )}
  </div>
@@ -523,9 +557,14 @@ className="bg-white rounded-lg max-w-3xl w-full p-6 shadow-md border border-[#DB
  Scheduled:{' '}
  <strong>{intv.scheduledAt ? new Date(intv.scheduledAt).toLocaleString() : 'TBD'}</strong>
  </p>
- {intv.meetingUrl && (
+ {actionError && (
+   <div role="alert" className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 text-xs">
+     {actionError}
+   </div>
+ )}
+ {sanitizeExternalUrl(intv.meetingUrl) && (
  <a
- href={intv.meetingUrl}
+ href={sanitizeExternalUrl(intv.meetingUrl)!}
  target="_blank"
  rel="noopener noreferrer"
  className="text-[#1457D9] hover:text-[#1048B8] underline text-xs block mt-0.5"
@@ -544,32 +583,98 @@ className="bg-white rounded-lg max-w-3xl w-full p-6 shadow-md border border-[#DB
  </p>
  )}
  </div>
- {intv.status === 'SCHEDULED' && (
+ {(intv.status === 'SCHEDULED' || intv.status === 'RESCHEDULED') && (
+ <div className="flex flex-col items-end gap-1.5">
  <div className="flex space-x-1.5">
  <button
- onClick={() => {
- InterviewService.updateInterview(
- { interviewId: intv.id, status: 'COMPLETED' },
- 'INDUSTRY'
- );
- onStatusChange(application.id, application.status);
+ type="button"
+ onClick={async () => {
+   setActionError(null);
+   try {
+     await InterviewService.updateInterviewAsync(
+       { interviewId: intv.id, status: 'COMPLETED' },
+       'INDUSTRY'
+     );
+     await loadRecruitmentDetails();
+     onStatusChange(application.id, application.status);
+   } catch (err: any) {
+     setActionError(err?.message || 'Failed to mark interview done.');
+   }
  }}
- className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded text-[11px]"
+ className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded text-[11px] cursor-pointer"
  >
  Mark Done
  </button>
  <button
+ type="button"
  onClick={() => {
- InterviewService.updateInterview(
- { interviewId: intv.id, status: 'CANCELLED' },
- 'INDUSTRY'
- );
- onStatusChange(application.id, application.status);
+   setRescheduleTargetId(rescheduleTargetId === intv.id ? null : intv.id);
+   setRescheduleDate(
+     intv.scheduledAt ? new Date(intv.scheduledAt).toISOString().slice(0, 16) : ''
+   );
  }}
- className="px-2 py-1 bg-slate-200 hover:bg-slate-300 text-[#15243D] font-semibold rounded text-[11px]"
+ className="px-2 py-1 bg-[#EFF6FF] hover:bg-[#DCEBFF] text-[#1457D9] font-semibold rounded text-[11px] cursor-pointer"
+ >
+ Reschedule
+ </button>
+ <button
+ type="button"
+ onClick={async () => {
+   setActionError(null);
+   try {
+     await InterviewService.updateInterviewAsync(
+       { interviewId: intv.id, status: 'CANCELLED' },
+       'INDUSTRY'
+     );
+     await loadRecruitmentDetails();
+     onStatusChange(application.id, application.status);
+   } catch (err: any) {
+     setActionError(err?.message || 'Failed to cancel interview.');
+   }
+ }}
+ className="px-2 py-1 bg-slate-200 hover:bg-slate-300 text-[#15243D] font-semibold rounded text-[11px] cursor-pointer"
  >
  Cancel
  </button>
+ </div>
+ {rescheduleTargetId === intv.id && (
+   <div className="flex items-center gap-1.5 mt-1">
+     <input
+       type="datetime-local"
+       value={rescheduleDate}
+       onChange={(e) => setRescheduleDate(e.target.value)}
+       className="px-2 py-1 border border-[#DBE8F7] rounded text-[11px] bg-white"
+     />
+     <button
+       type="button"
+       onClick={async () => {
+         if (!rescheduleDate) return;
+         setActionError(null);
+         try {
+           await InterviewService.updateInterviewAsync(
+             {
+               interviewId: intv.id,
+               status: 'RESCHEDULED',
+               scheduledAt: new Date(rescheduleDate).toISOString(),
+               timezone:
+                 typeof Intl !== 'undefined'
+                   ? Intl.DateTimeFormat().resolvedOptions().timeZone
+                   : 'UTC',
+             },
+             'INDUSTRY'
+           );
+           setRescheduleTargetId(null);
+           await loadRecruitmentDetails();
+         } catch (err: any) {
+           setActionError(err?.message || 'Failed to reschedule interview.');
+         }
+       }}
+       className="px-2 py-1 bg-[#1457D9] text-white rounded text-[11px] font-semibold cursor-pointer"
+     >
+       Save Time
+     </button>
+   </div>
+ )}
  </div>
  )}
  </div>
@@ -648,11 +753,18 @@ className="bg-white rounded-lg max-w-3xl w-full p-6 shadow-md border border-[#DB
  {placement.status === 'ACCEPTED' && (
  <div className="pt-2 border-t border-[#DBE8F7] flex justify-end space-x-2">
  <button
- onClick={() => {
- PlacementService.updatePlacementStatus(placement.id, 'JOINED', 'INDUSTRY');
- onStatusChange(application.id, application.status);
+ type="button"
+ onClick={async () => {
+   setActionError(null);
+   try {
+     await PlacementService.updatePlacementStatusAsync(placement.id, 'JOINED', 'INDUSTRY');
+     await loadRecruitmentDetails();
+     onStatusChange(application.id, application.status);
+   } catch (err: any) {
+     setActionError(err?.message || 'Failed to mark candidate joined.');
+   }
  }}
- className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded text-xs"
+ className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded text-xs cursor-pointer"
  >
  Confirm Candidate Joined
  </button>
@@ -662,9 +774,16 @@ className="bg-white rounded-lg max-w-3xl w-full p-6 shadow-md border border-[#DB
  {placement.status === 'JOINED' && (
  <div className="pt-2 border-t border-[#DBE8F7] flex justify-end space-x-2">
  <button
- onClick={() => {
- PlacementService.updatePlacementStatus(placement.id, 'COMPLETED', 'INDUSTRY');
- onStatusChange(application.id, application.status);
+ type="button"
+ onClick={async () => {
+   setActionError(null);
+   try {
+     await PlacementService.updatePlacementStatusAsync(placement.id, 'COMPLETED', 'INDUSTRY');
+     await loadRecruitmentDetails();
+     onStatusChange(application.id, application.status);
+   } catch (err: any) {
+     setActionError(err?.message || 'Failed to mark placement completed.');
+   }
  }}
  className="px-3 py-1.5 bg-[#1457D9] hover:bg-[#1048B8] text-white font-semibold rounded-md text-xs transition-colors cursor-pointer"
  >

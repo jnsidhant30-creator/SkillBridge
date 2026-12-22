@@ -25,6 +25,26 @@ const ALLOWED_ATTACHMENT_TYPES = [
 ];
 const MAX_MESSAGE_LENGTH = 5000;
 const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024; // 10 MB
+const ATTACHMENT_PATH_RE = /^messageAttachments\/([a-zA-Z0-9._-]+)\/([a-zA-Z0-9._-]+)\/([a-zA-Z0-9._-]+)$/;
+async function assertApprovedMessagingUser(uid) {
+    const userSnap = await db.collection('users').doc(uid).get();
+    if (!userSnap.exists) {
+        throw new functions.https.HttpsError('permission-denied', 'Authoritative user record not found.');
+    }
+    const userData = userSnap.data() || {};
+    const status = String(userData.status || 'ACTIVE').toUpperCase();
+    if (userData.approvalStatus !== 'APPROVED' ||
+        status === 'SUSPENDED' ||
+        status === 'DEACTIVATED' ||
+        status === 'REJECTED') {
+        throw new functions.https.HttpsError('permission-denied', 'Account must be approved and active to access messaging.');
+    }
+}
+function getDefaultStorageBucket() {
+    const bucketName = process.env.FIREBASE_STORAGE_BUCKET ||
+        (process.env.GCLOUD_PROJECT ? `${process.env.GCLOUD_PROJECT}.appspot.com` : undefined);
+    return bucketName ? admin.storage().bucket(bucketName) : admin.storage().bucket();
+}
 // ---------------------------------------------------------------------------
 // Bounded Rate Limiter (server-side, per-function, bounded Map)
 // ---------------------------------------------------------------------------
@@ -134,6 +154,7 @@ exports.startConversation = functions.https.onCall(async (data, context) => {
         throw new functions.https.HttpsError('unauthenticated', 'Authentication required.');
     }
     const callerUid = context.auth.uid;
+    await assertApprovedMessagingUser(callerUid);
     checkRateLimit('startConversation', callerUid, 10, 60000);
     const { participantUid, type, relationshipId } = data ?? {};
     if (!participantUid || typeof participantUid !== 'string') {
@@ -214,6 +235,7 @@ exports.sendMessage = functions.https.onCall(async (data, context) => {
         throw new functions.https.HttpsError('unauthenticated', 'Authentication required.');
     }
     const senderId = context.auth.uid;
+    await assertApprovedMessagingUser(senderId);
     checkRateLimit('sendMessage', senderId, 30, 60000);
     const { conversationId, text, attachment } = data ?? {};
     if (!conversationId || typeof conversationId !== 'string') {
@@ -246,15 +268,32 @@ exports.sendMessage = functions.https.onCall(async (data, context) => {
         if (typeof size !== 'number' || size <= 0 || size > MAX_ATTACHMENT_SIZE) {
             throw new functions.https.HttpsError('invalid-argument', `Attachment size must be between 1 byte and ${MAX_ATTACHMENT_SIZE / (1024 * 1024)} MB.`);
         }
-        // Validate path contains conversationId to prevent cross-conversation uploads
-        if (!storagePath.includes(conversationId)) {
-            throw new functions.https.HttpsError('invalid-argument', 'Attachment storagePath must reference the conversation.');
+        const cleanStoragePath = storagePath.trim();
+        const pathMatch = cleanStoragePath.match(ATTACHMENT_PATH_RE);
+        if (!pathMatch || cleanStoragePath.includes('..') || pathMatch[1] !== conversationId) {
+            throw new functions.https.HttpsError('invalid-argument', 'Attachment storagePath must match messageAttachments/{conversationId}/{messageId}/{fileName}.');
+        }
+        // Verify attachment object exists in Storage with authorized metadata
+        const bucket = getDefaultStorageBucket();
+        const file = bucket.file(cleanStoragePath);
+        const [exists] = await file.exists();
+        if (!exists) {
+            throw new functions.https.HttpsError('not-found', 'Attachment object does not exist in Storage for this conversation.');
+        }
+        const [objectMeta] = await file.getMetadata();
+        const storedContentType = String(objectMeta?.contentType || '');
+        const storedSize = Number(objectMeta?.size || 0);
+        if (!ALLOWED_ATTACHMENT_TYPES.includes(storedContentType)) {
+            throw new functions.https.HttpsError('invalid-argument', `Stored attachment contentType "${storedContentType}" is not allowed.`);
+        }
+        if (!Number.isFinite(storedSize) || storedSize <= 0 || storedSize > MAX_ATTACHMENT_SIZE) {
+            throw new functions.https.HttpsError('invalid-argument', 'Stored attachment size exceeds allowed limits.');
         }
         validatedAttachment = {
             name: name.trim().slice(0, 255),
-            storagePath: storagePath.trim(),
-            contentType,
-            size,
+            storagePath: cleanStoragePath,
+            contentType: storedContentType,
+            size: storedSize,
         };
     }
     // Verify conversation exists and sender is a participant
@@ -327,6 +366,7 @@ exports.markConversationRead = functions.https.onCall(async (data, context) => {
         throw new functions.https.HttpsError('unauthenticated', 'Authentication required.');
     }
     const uid = context.auth.uid;
+    await assertApprovedMessagingUser(uid);
     const { conversationId } = data ?? {};
     if (!conversationId || typeof conversationId !== 'string') {
         throw new functions.https.HttpsError('invalid-argument', 'conversationId is required.');
@@ -354,6 +394,7 @@ exports.listConversations = functions.https.onCall(async (data, context) => {
         throw new functions.https.HttpsError('unauthenticated', 'Authentication required.');
     }
     const uid = context.auth.uid;
+    await assertApprovedMessagingUser(uid);
     const { limit: reqLimit = 20, startAfter } = data ?? {};
     const pageLimit = Math.min(Math.max(Number(reqLimit) || 20, 1), 50);
     let q = db.collection('conversations')
@@ -392,6 +433,7 @@ exports.getMessages = functions.https.onCall(async (data, context) => {
         throw new functions.https.HttpsError('unauthenticated', 'Authentication required.');
     }
     const uid = context.auth.uid;
+    await assertApprovedMessagingUser(uid);
     const { conversationId, limit: reqLimit = 50, beforeMessageId } = data ?? {};
     if (!conversationId || typeof conversationId !== 'string') {
         throw new functions.https.HttpsError('invalid-argument', 'conversationId is required.');
@@ -427,6 +469,7 @@ exports.reportMessage = functions.https.onCall(async (data, context) => {
         throw new functions.https.HttpsError('unauthenticated', 'Authentication required.');
     }
     const reporterId = context.auth.uid;
+    await assertApprovedMessagingUser(reporterId);
     checkRateLimit('reportMessage', reporterId, 5, 300000); // 5 reports per 5 min
     const { conversationId, messageId, reason } = data ?? {};
     if (!conversationId || typeof conversationId !== 'string') {

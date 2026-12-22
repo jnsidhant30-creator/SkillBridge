@@ -3,6 +3,61 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
+import { getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+
+const AUTHORIZED_ADMIN_UID = 'vSqv8j3sima1LUvFSsaphAiwdKe2';
+
+interface AuthenticatedRequest extends Request {
+  verifiedUid?: string;
+  verifiedClaims?: Record<string, any>;
+}
+
+async function verifyBearerToken(req: Request): Promise<{ uid: string; claims: Record<string, any> } | null> {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  const idToken = header.slice('Bearer '.length).trim();
+  if (!idToken) return null;
+  if (!getApps().length) {
+    initializeApp();
+  }
+  const decoded = await getAuth().verifyIdToken(idToken);
+  return { uid: decoded.uid, claims: decoded };
+}
+
+async function requireVerifiedAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  try {
+    const verified = await verifyBearerToken(req);
+    if (!verified) {
+      return res.status(401).json({ success: false, error: 'Authentication token required.' });
+    }
+    req.verifiedUid = verified.uid;
+    req.verifiedClaims = verified.claims;
+    next();
+  } catch {
+    return res.status(401).json({ success: false, error: 'Invalid or expired authentication token.' });
+  }
+}
+
+async function requireVerifiedAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  try {
+    const verified = await verifyBearerToken(req);
+    if (!verified) {
+      return res.status(401).json({ success: false, error: 'Authentication token required.' });
+    }
+    const isAdmin =
+      verified.uid === AUTHORIZED_ADMIN_UID &&
+      (verified.claims.admin === true || verified.claims.platformAdmin === true || verified.claims.role === 'ADMIN');
+    if (!isAdmin) {
+      return res.status(403).json({ success: false, error: 'Platform administrator authorization required.' });
+    }
+    req.verifiedUid = verified.uid;
+    req.verifiedClaims = verified.claims;
+    next();
+  } catch {
+    return res.status(401).json({ success: false, error: 'Invalid or expired authentication token.' });
+  }
+}
 
 dotenv.config();
 
@@ -102,7 +157,7 @@ app.get('/api/health', (req: Request, res: Response) => {
   });
 });
 
-app.get('/api/metrics', (req: Request, res: Response) => {
+app.get('/api/metrics', requireVerifiedAdmin, (req: Request, res: Response) => {
   res.json({
     status: 'healthy',
     timestamp: new Date().toISOString(),
@@ -155,113 +210,24 @@ app.post('/api/ai/match-explanation', (req: Request, res: Response) => {
   res.status(501).json({ success: false, error: 'Gemini endpoint moved to Cloud Functions. Use deployed function URL.' });
 });
 
-// 6. Assessment API: Get published assessments (answer keys stripped)
-app.get('/api/assessments', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const { SkillBridgeStorage } = await import('./src/services/storageService');
-    const demoAssessments = SkillBridgeStorage.getAssessments();
-    const { stripAnswerKeys } = await import('./src/lib/assessmentEngine');
-    const published = demoAssessments.filter((a) => a.status === 'PUBLISHED');
-    const sanitized = published.map(stripAnswerKeys);
-    res.json({ success: true, assessments: sanitized });
-  } catch (err: any) {
-    next(err);
-  }
-});
+const legacyApiGone = (_req: Request, res: Response) => {
+  return res.status(410).json({
+    success: false,
+    error: 'Legacy Express endpoint disabled. Use Firebase Cloud Functions and authenticated Firestore access.',
+  });
+};
 
-// 7. Assessment API: Get single published assessment (answer keys stripped)
-app.get('/api/assessments/:id', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const { SkillBridgeStorage } = await import('./src/services/storageService');
-    const demoAssessments = SkillBridgeStorage.getAssessments();
-    const { stripAnswerKeys } = await import('./src/lib/assessmentEngine');
-    const target = demoAssessments.find((a) => a.id === req.params.id && a.status === 'PUBLISHED');
-    if (!target) {
-      return res.status(404).json({ success: false, error: 'Published assessment not found' });
-    }
-    res.json({ success: true, assessment: stripAnswerKeys(target) });
-  } catch (err: any) {
-    next(err);
-  }
-});
+// 6. Legacy Assessment API routes (contained; authoritative assessments served via Cloud Functions)
+app.get('/api/assessments', legacyApiGone);
+app.get('/api/assessments/:id', legacyApiGone);
+app.post('/api/assessments/submit', legacyApiGone);
 
-// 8. Assessment API: Submit assessment answers with server-authoritative scoring
-app.post('/api/assessments/submit', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const { assessmentId, answers, studentId, studentName } = req.body;
-    if (!assessmentId) {
-      return res.status(400).json({ success: false, error: 'assessmentId is required' });
-    }
-    if (!studentId) {
-      return res.status(401).json({ success: false, error: 'studentId is required' });
-    }
+// 9. Legacy Passport API routes (contained; authoritative passports served via Cloud Functions & Firestore)
+app.get('/api/passport/:studentId', legacyApiGone);
+app.post('/api/passport/publish', legacyApiGone);
 
-    const { SkillBridgeStorage } = await import('./src/services/storageService');
-    const demoAssessments = SkillBridgeStorage.getAssessments();
-    const { evaluateAssessment } = await import('./src/lib/assessmentEngine');
-
-    const target = demoAssessments.find((a) => a.id === assessmentId);
-    if (!target) {
-      return res.status(404).json({ success: false, error: 'Assessment not found' });
-    }
-    if (target.status !== 'PUBLISHED') {
-      return res.status(400).json({ success: false, error: 'Cannot submit answers for non-published assessment' });
-    }
-
-    const result = evaluateAssessment(target, answers || [], studentId, studentName);
-    res.json({ success: true, result });
-  } catch (err: any) {
-    next(err);
-  }
-});
-
-// 9. Passport API: Get Public Sanitized Passport
-app.get('/api/passport/:studentId', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const { studentId } = req.params;
-    const { PassportService } = await import('./src/services/passportService');
-    const passport = await PassportService.getPublicPassport(studentId);
-    if (!passport) {
-      return res.status(404).json({
-        success: false,
-        error: 'Passport not found or is set to private by the student.',
-      });
-    }
-    res.json({ success: true, passport });
-  } catch (err: any) {
-    next(err);
-  }
-});
-
-// 10. Passport API: Publish or update visibility
-app.post('/api/passport/publish', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const { studentId, isPublic } = req.body;
-    if (!studentId) {
-      return res.status(400).json({ success: false, error: 'studentId is required' });
-    }
-    const { PassportService } = await import('./src/services/passportService');
-    const passport = await PassportService.publishPublicPassport(
-      studentId,
-      isPublic !== undefined ? Boolean(isPublic) : true
-    );
-    res.json({ success: true, passport });
-  } catch (err: any) {
-    next(err);
-  }
-});
-
-// 11. Projects API: Get student projects
-app.get('/api/projects/:studentId', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const { studentId } = req.params;
-    const { PassportService } = await import('./src/services/passportService');
-    const projects = await PassportService.getStudentProjects(studentId);
-    res.json({ success: true, projects });
-  } catch (err: any) {
-    next(err);
-  }
-});
+// 11. Legacy Projects API route (contained; authoritative projects served via Firestore security rules)
+app.get('/api/projects/:studentId', legacyApiGone);
 
 // Centralized Error Handling Middleware
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {

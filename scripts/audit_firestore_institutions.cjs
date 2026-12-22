@@ -1,13 +1,18 @@
-const { initializeApp, cert } = require('firebase-admin/app');
+const { initializeApp, applicationDefault, cert } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
 const fs = require('fs');
 const path = require('path');
 
-const serviceAccount = require('../firebase-service-account-key.json');
+const explicitKeyPath = process.env.GOOGLE_APPLICATION_CREDENTIALS
+  ? path.resolve(process.env.GOOGLE_APPLICATION_CREDENTIALS)
+  : null;
 
-initializeApp({
-  credential: cert(serviceAccount)
-});
+if (explicitKeyPath && fs.existsSync(explicitKeyPath)) {
+  const serviceAccount = require(explicitKeyPath);
+  initializeApp({ credential: cert(serviceAccount) });
+} else {
+  initializeApp({ credential: applicationDefault() });
+}
 
 const db = getFirestore();
 

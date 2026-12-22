@@ -4,11 +4,13 @@ exports.advanceTournamentMatch = exports.startTournament = exports.joinTournamen
 const admin = require("firebase-admin");
 const functions = require("firebase-functions");
 const firestore_1 = require("firebase-admin/firestore");
+const index_1 = require("./index");
 const db = admin.firestore();
 exports.joinTournament = functions.https.onCall(async (data, context) => {
     if (!context.auth) {
         throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
     }
+    await (0, index_1.requireRole)(context.auth.uid, 'STUDENT');
     const { tournamentId } = data;
     if (!tournamentId) {
         throw new functions.https.HttpsError('invalid-argument', 'Missing tournamentId.');
@@ -59,15 +61,7 @@ exports.joinTournament = functions.https.onCall(async (data, context) => {
     });
 });
 exports.startTournament = functions.https.onCall(async (data, context) => {
-    if (!context.auth) {
-        throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
-    }
-    const uid = context.auth.uid;
-    const userDoc = await db.collection('users').doc(uid).get();
-    const userData = userDoc.data() || {};
-    if (userData.admin !== true && userData.platformAdmin !== true) {
-        throw new functions.https.HttpsError('permission-denied', 'Admin only.');
-    }
+    await (0, index_1.requireAdmin)(context);
     const { tournamentId } = data;
     if (!tournamentId) {
         throw new functions.https.HttpsError('invalid-argument', 'Missing tournamentId.');

@@ -1,6 +1,9 @@
 import { calculateSkillGaps } from '../lib/skillGapEngine';
 import { SkillBridgeStorage } from './storageService';
 import { OpportunityService } from './opportunityService';
+import { app, auth } from '../lib/firebase';
+import { getFunctions, httpsCallable } from 'firebase/functions';
+import { isUnitTestFixtureMode } from '../lib/runtimeMode';
 import { Application, ApplicationStatus } from '../types/application';
 import { Opportunity, OpportunityType, WorkplaceType } from '../types/opportunity';
 import { Student, UserRole } from '../types/user';
@@ -114,7 +117,7 @@ export class InstitutionAnalyticsService {
 
  /**
  * Computes the complete, sanitized Institution Analytics payload.
- * Ensures deterministic, reproducible numbers based entirely on real data.
+ * Uses authoritative Cloud Function `getInstitutionAnalytics` in all non-test/emulator/authenticated sessions.
  */
  static async getInstitutionAnalytics(
  userRole: UserRole = 'INSTITUTION',
@@ -122,6 +125,24 @@ export class InstitutionAnalyticsService {
  filters?: InstitutionFilterOptions
  ): Promise<InstitutionAnalyticsPayload> {
  this.verifyInstitutionAccess(userRole);
+
+ if (!isUnitTestFixtureMode()) {
+ if (!app || !auth?.currentUser) {
+ throw new Error('Authentication required: Sign in with an approved institutional account to access analytics.');
+ }
+ const fn = httpsCallable<
+ { institutionId?: string; filters?: InstitutionFilterOptions },
+ { success: boolean; data: InstitutionAnalyticsPayload }
+ >(getFunctions(app), 'getInstitutionAnalytics');
+ const res = await fn({
+ ...(institutionId ? { institutionId } : {}),
+ ...(filters ? { filters } : {}),
+ });
+ if (!res.data?.success || !res.data?.data) {
+ throw new Error('Authoritative institutional analytics returned an empty response.');
+ }
+ return res.data.data;
+ }
 
  const institutionProfile = SkillBridgeStorage.getInstitutionProfile();
  const effectiveInstId = institutionId || institutionProfile.userId || 'inst_default';

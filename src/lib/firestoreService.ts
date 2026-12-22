@@ -10,6 +10,7 @@ import {
  query,
  where,
  orderBy,
+ limit,
  Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './firebase';
@@ -75,10 +76,18 @@ export class FirestoreDataService {
  }
 
  // --- Students ---
- static async getStudents(): Promise<Student[]> {
- if (!db) return [];
+ static async getStudents(institutionId?: string, maxLimit = 100): Promise<Student[]> {
+ if (!db || !institutionId) return [];
  try {
- const snap = await getDocs(collection(db, COLLECTIONS.STUDENTS));
+ const studentsRef = collection(db, COLLECTIONS.STUDENTS);
+ const cap = Math.min(Math.max(maxLimit, 1), 250);
+ const q = query(
+   studentsRef,
+   where('institutionId', '==', institutionId),
+   where('institutionAffiliationStatus', '==', 'VERIFIED'),
+   limit(cap)
+ );
+ const snap = await getDocs(q);
  return snap.docs.map((d) => d.data() as Student);
  } catch (e) {
  console.warn('[Firestore] Error fetching students:', e);
@@ -99,27 +108,22 @@ export class FirestoreDataService {
  }
 
  // --- Opportunities ---
- static async getOpportunities(): Promise<Opportunity[]> {
- if (!db) return [];
- try {
- const snap = await getDocs(collection(db, COLLECTIONS.OPPORTUNITIES));
- return snap.docs.map((d) => normalizeOpportunity(d.data() as Opportunity));
- } catch (e) {
- console.warn('[Firestore] Error fetching opportunities:', e);
- return [];
- }
+ static async getOpportunities(maxLimit = 100): Promise<Opportunity[]> {
+ return this.getPublishedOpportunities(maxLimit);
  }
 
  /**
  * Secure getter for published opportunities matching Firestore security rules:
  * where('status', '==', 'PUBLISHED')
  */
- static async getPublishedOpportunities(): Promise<Opportunity[]> {
+ static async getPublishedOpportunities(maxLimit = 100): Promise<Opportunity[]> {
  if (!db) return [];
  try {
+ const cap = Math.min(Math.max(maxLimit, 1), 250);
  const q = query(
  collection(db, COLLECTIONS.OPPORTUNITIES),
- where('status', '==', 'PUBLISHED')
+ where('status', '==', 'PUBLISHED'),
+ limit(cap)
  );
  const snap = await getDocs(q);
  return snap.docs.map((d) => normalizeOpportunity(d.data() as Opportunity));
@@ -153,10 +157,15 @@ export class FirestoreDataService {
  }
 
  // --- Applications ---
- static async getApplications(): Promise<Application[]> {
- if (!db) return [];
+ static async getApplications(scope?: { studentId?: string; industryId?: string }, maxLimit = 100): Promise<Application[]> {
+ if (!db || (!scope?.studentId && !scope?.industryId)) return [];
  try {
- const snap = await getDocs(collection(db, COLLECTIONS.APPLICATIONS));
+ const cap = Math.min(Math.max(maxLimit, 1), 250);
+ const appsRef = collection(db, COLLECTIONS.APPLICATIONS);
+ const q = scope.studentId
+ ? query(appsRef, where('studentId', '==', scope.studentId), limit(cap))
+ : query(appsRef, where('industryId', '==', scope.industryId), limit(cap));
+ const snap = await getDocs(q);
  return snap.docs.map((d) => d.data() as Application);
  } catch (e) {
  console.warn('[Firestore] Error fetching applications:', e);
@@ -177,10 +186,15 @@ export class FirestoreDataService {
 	}
 
 	// --- Placements ---
-	static async getPlacements(): Promise<Placement[]> {
-		if (!db) return [];
+	static async getPlacements(scope?: { studentId?: string; industryId?: string }, maxLimit = 100): Promise<Placement[]> {
+		if (!db || (!scope?.studentId && !scope?.industryId)) return [];
 		try {
-			const snap = await getDocs(collection(db, COLLECTIONS.PLACEMENTS));
+			const cap = Math.min(Math.max(maxLimit, 1), 250);
+			const placementsRef = collection(db, COLLECTIONS.PLACEMENTS);
+			const q = scope.studentId
+				? query(placementsRef, where('studentId', '==', scope.studentId), limit(cap))
+				: query(placementsRef, where('industryId', '==', scope.industryId), limit(cap));
+			const snap = await getDocs(q);
 			return snap.docs.map((d) => d.data() as Placement);
 		} catch (e) {
 			console.warn('[Firestore] Error fetching placements:', e);
@@ -204,15 +218,17 @@ export class FirestoreDataService {
  static subscribeToApplications(
  uid: string | undefined,
  role: string | undefined,
- callback: (apps: Application[]) => void
+ callback: (apps: Application[]) => void,
+ maxLimit = 100
  ): Unsubscribe | null {
  if (!db || !uid || !role) return null;
  try {
+ const cap = Math.min(Math.max(maxLimit, 1), 250);
  let q = collection(db, COLLECTIONS.APPLICATIONS) as any;
  if (role === 'STUDENT') {
- q = query(q, where('studentId', '==', uid));
+ q = query(q, where('studentId', '==', uid), limit(cap));
  } else if (role === 'INDUSTRY') {
- q = query(q, where('industryId', '==', uid));
+ q = query(q, where('industryId', '==', uid), limit(cap));
  } else {
  return null; // Institutions don't read apps this way yet
  }
@@ -235,15 +251,19 @@ export class FirestoreDataService {
  static subscribeToOpportunities(
  uid: string | undefined,
  role: string | undefined,
- callback: (opps: Opportunity[]) => void
+ callback: (opps: Opportunity[]) => void,
+ maxLimit = 100
  ): Unsubscribe | null {
  if (!db || !uid) return null;
  try {
+ const cap = Math.min(Math.max(maxLimit, 1), 250);
  let q = collection(db, COLLECTIONS.OPPORTUNITIES) as any;
  if (role === 'INDUSTRY') {
- q = query(q, where('industryId', '==', uid));
+ q = query(q, where('industryId', '==', uid), limit(cap));
  } else if (role === 'STUDENT') {
- q = query(q, where('status', '==', 'PUBLISHED'));
+ q = query(q, where('status', '==', 'PUBLISHED'), limit(cap));
+ } else {
+ q = query(q, where('status', '==', 'PUBLISHED'), limit(cap));
  }
  return onSnapshot(
  q,
@@ -262,13 +282,16 @@ export class FirestoreDataService {
  }
 
  static subscribeToPublishedOpportunities(
- callback: (opps: Opportunity[]) => void
+ callback: (opps: Opportunity[]) => void,
+ maxLimit = 100
  ): Unsubscribe | null {
  if (!db) return null;
  try {
+ const cap = Math.min(Math.max(maxLimit, 1), 250);
  const q = query(
  collection(db, COLLECTIONS.OPPORTUNITIES),
- where('status', '==', 'PUBLISHED')
+ where('status', '==', 'PUBLISHED'),
+ limit(cap)
  );
  return onSnapshot(
  q,

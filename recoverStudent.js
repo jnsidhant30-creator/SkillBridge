@@ -10,8 +10,14 @@ async function main() {
   const functions = getFunctions(app);
   const db = getFirestore(app);
 
-  const email = 'student.test@skillbridge.dev';
-  const password = 'SkillBridge@2026!';
+  const email = process.env.SKILLBRIDGE_RECOVERY_EMAIL;
+  const password = process.env.SKILLBRIDGE_RECOVERY_PASSWORD;
+
+  if (!email || !password) {
+    throw new Error(
+      'Set SKILLBRIDGE_RECOVERY_EMAIL and SKILLBRIDGE_RECOVERY_PASSWORD in the environment before running recovery.'
+    );
+  }
 
   const cred = await signInWithEmailAndPassword(auth, email, password);
   const uid = cred.user.uid;

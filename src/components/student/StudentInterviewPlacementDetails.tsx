@@ -3,19 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
  Award,
  Calendar,
- CheckCircle2,
  Clock,
  ExternalLink,
  MapPin,
- XCircle,
 } from 'lucide-react';
 import { Interview, Placement } from '../../types/placement';
 import { InterviewService } from '../../services/interviewService';
 import { PlacementService } from '../../services/placementService';
+import { sanitizeExternalUrl } from '../../lib/urlSafety';
 
 interface StudentInterviewPlacementDetailsProps {
  applicationId: string;
@@ -28,33 +27,39 @@ export const StudentInterviewPlacementDetails: React.FC<StudentInterviewPlacemen
  studentId,
  onRefresh,
 }) => {
- const [interviews, setInterviews] = useState<Interview[]>(
- InterviewService.getStudentInterviews(studentId).filter((i) => i.applicationId === applicationId)
- );
- const [placement, setPlacement] = useState<Placement | undefined>(
- PlacementService.getStudentPlacements(studentId).find((p) => p.applicationId === applicationId)
- );
+ const [interviews, setInterviews] = useState<Interview[]>([]);
+ const [placement, setPlacement] = useState<Placement | undefined>(undefined);
  const [isResponding, setIsResponding] = useState(false);
  const [responseMsg, setResponseMsg] = useState<string | null>(null);
 
- const refreshData = () => {
- setInterviews(
- InterviewService.getStudentInterviews(studentId).filter((i) => i.applicationId === applicationId)
- );
- setPlacement(
- PlacementService.getStudentPlacements(studentId).find((p) => p.applicationId === applicationId)
- );
- if (onRefresh) {
- onRefresh();
- }
+ const refreshData = async () => {
+   try {
+     const [intList, plc] = await Promise.all([
+       InterviewService.fetchStudentInterviews(studentId),
+       PlacementService.fetchPlacementByApplication(applicationId, 'STUDENT', studentId),
+     ]);
+     setInterviews(intList.filter((i) => i.applicationId === applicationId));
+     setPlacement(plc);
+   } catch (err: any) {
+     setResponseMsg(`Error: ${err?.message || 'Unable to load details'}`);
+   }
+   if (onRefresh) {
+     onRefresh();
+   }
  };
+
+ useEffect(() => {
+   if (studentId && applicationId) {
+     refreshData();
+   }
+ }, [studentId, applicationId]);
 
  const handleOfferResponse = async (accept: boolean) => {
  if (!placement) return;
  setIsResponding(true);
  setResponseMsg(null);
  try {
- PlacementService.respondToOffer(
+ await PlacementService.respondToOfferAsync(
  placement.id,
  accept ? 'ACCEPTED' : 'DECLINED',
  studentId,
@@ -62,10 +67,10 @@ export const StudentInterviewPlacementDetails: React.FC<StudentInterviewPlacemen
  );
  setResponseMsg(
  accept
- ? '🎉 Congratulations! You have accepted this offer. The employer and institution have been notified.'
+ ? 'Congratulations! You have accepted this offer. The employer and institution have been notified.'
  : 'Offer declined. Your decision has been communicated.'
  );
- refreshData();
+ await refreshData();
  } catch (err: any) {
  setResponseMsg(`Error: ${err.message || 'Failed to update offer response'}`);
  } finally {
@@ -118,11 +123,11 @@ export const StudentInterviewPlacementDetails: React.FC<StudentInterviewPlacemen
  </span>
  </div>
 
- {inv.mode === 'ONLINE' && inv.meetingUrl && (
+ {inv.mode === 'ONLINE' && sanitizeExternalUrl(inv.meetingUrl) && (
  <div className="flex items-center space-x-1.5">
  <ExternalLink className="w-3.5 h-3.5 text-[#1457D9]" />
  <a
- href={inv.meetingUrl}
+ href={sanitizeExternalUrl(inv.meetingUrl)!}
  target="_blank"
  rel="noopener noreferrer"
  className="text-[#1457D9] font-semibold hover:underline"

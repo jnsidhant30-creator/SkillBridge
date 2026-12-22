@@ -3,12 +3,16 @@ import * as functions from 'firebase-functions';
 import { FieldValue } from 'firebase-admin/firestore';
 import { TournamentData, TournamentParticipant, TournamentMatchData } from './types';
 
+import { requireAdmin, requireRole } from './index';
+
 const db = admin.firestore();
 
 export const joinTournament = functions.https.onCall(async (data: { tournamentId: string }, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
   }
+
+  await requireRole(context.auth.uid, 'STUDENT');
 
   const { tournamentId } = data;
   if (!tournamentId) {
@@ -72,15 +76,7 @@ export const joinTournament = functions.https.onCall(async (data: { tournamentId
 });
 
 export const startTournament = functions.https.onCall(async (data: { tournamentId: string }, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
-  }
-  const uid = context.auth.uid;
-  const userDoc = await db.collection('users').doc(uid).get();
-  const userData = userDoc.data() || {};
-  if (userData.admin !== true && userData.platformAdmin !== true) {
-    throw new functions.https.HttpsError('permission-denied', 'Admin only.');
-  }
+  await requireAdmin(context);
 
   const { tournamentId } = data;
   if (!tournamentId) {

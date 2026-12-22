@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { initializeApp, cert } = require('firebase-admin/app');
+const { initializeApp, applicationDefault, cert } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
 
 const compPath = path.join(__dirname, '../src/data/rajasthanComprehensiveDirectory.json');
@@ -14,11 +14,18 @@ if (!fs.existsSync(compBackupPath)) {
 const compData = JSON.parse(fs.readFileSync(compPath, 'utf8'));
 console.log(`Initial directory records: ${compData.length}`);
 
-// Initialize Firebase Admin if available
+// Initialize Firebase Admin via GOOGLE_APPLICATION_CREDENTIALS or ADC
 let db = null;
 try {
-  const sa = require('../firebase-service-account-key.json');
-  initializeApp({ credential: cert(sa) });
+  const keyPath = process.env.GOOGLE_APPLICATION_CREDENTIALS
+    ? path.resolve(process.env.GOOGLE_APPLICATION_CREDENTIALS)
+    : null;
+  if (keyPath && fs.existsSync(keyPath)) {
+    const sa = require(keyPath);
+    initializeApp({ credential: cert(sa) });
+  } else {
+    initializeApp({ credential: applicationDefault() });
+  }
   db = getFirestore();
   console.log('Connected to Firebase Admin Firestore.');
 } catch (e) {

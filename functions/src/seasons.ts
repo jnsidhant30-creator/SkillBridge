@@ -3,29 +3,16 @@ import * as functions from 'firebase-functions';
 import { FieldValue } from 'firebase-admin/firestore';
 import { SeasonStatus, Season } from './types';
 
+import { requireAdmin } from './index';
+
 const db = admin.firestore();
 
 // ---------------------------------------------------------------------------
-// ADMIN: SEASONS
+// ADMIN: SEASONS (Defense-in-depth; not exported from index.ts)
 // ---------------------------------------------------------------------------
 
 export const adminCreateSeason = functions.https.onCall(async (data: { name: string, description: string, startAt: string, endAt: string, rewards?: any, theme?: string }, context) => {
-  if (!context.auth) throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
-  
-  const userRef = db.collection('users').doc(context.auth.uid);
-  const userDoc = await userRef.get();
-  const userData = userDoc.data();
-  const callerClaims = context.auth.token || {};
-  const isAdmin = Boolean(
-    callerClaims.admin || 
-    callerClaims.platformAdmin || 
-    userData?.role?.toUpperCase() === 'ADMIN' || 
-    userData?.platformAdmin === true || 
-    userData?.admin === true
-  );
-  if (!userDoc.exists || !isAdmin) {
-    throw new functions.https.HttpsError('permission-denied', 'Only admins can create seasons.');
-  }
+  await requireAdmin(context);
 
   const newSeason: Season = {
     name: data.name,
@@ -44,22 +31,7 @@ export const adminCreateSeason = functions.https.onCall(async (data: { name: str
 });
 
 export const adminUpdateSeasonStatus = functions.https.onCall(async (data: { seasonId: string, status: SeasonStatus }, context) => {
-  if (!context.auth) throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
-  
-  const userRef = db.collection('users').doc(context.auth.uid);
-  const userDoc = await userRef.get();
-  const userData = userDoc.data();
-  const callerClaims = context.auth.token || {};
-  const isAdmin = Boolean(
-    callerClaims.admin || 
-    callerClaims.platformAdmin || 
-    userData?.role?.toUpperCase() === 'ADMIN' || 
-    userData?.platformAdmin === true || 
-    userData?.admin === true
-  );
-  if (!userDoc.exists || !isAdmin) {
-    throw new functions.https.HttpsError('permission-denied', 'Only admins can manage seasons.');
-  }
+  await requireAdmin(context);
 
   const { seasonId, status } = data;
   const seasonRef = db.collection('seasons').doc(seasonId);
@@ -106,6 +78,12 @@ export const setActiveTitle = functions.https.onCall(async (data: { titleId: str
     if (!userDoc.exists) throw new functions.https.HttpsError('not-found', 'User not found.');
     
     const profile = userDoc.data()!;
+    if (
+      profile.approvalStatus !== 'APPROVED' ||
+      ['SUSPENDED', 'DEACTIVATED', 'REJECTED'].includes(String(profile.status || 'ACTIVE').toUpperCase())
+    ) {
+      throw new functions.https.HttpsError('permission-denied', 'Account is not active.');
+    }
     const unlockedTitles = profile.unlockedTitles || [];
     
     if (titleId !== null && !unlockedTitles.includes(titleId)) {

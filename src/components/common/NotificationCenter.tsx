@@ -32,37 +32,40 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
  currentUserId,
  onNavigate,
 }) => {
- const [isOpen, setIsOpen] = useState(false);
- const [notifications, setNotifications] = useState<AppNotification[]>([]);
- const [unreadCount, setUnreadCount] = useState(0);
- const [filter, setFilter] = useState<NotificationType | 'ALL'>('ALL');
- const [unreadOnly, setUnreadOnly] = useState(false);
- const dropdownRef = useRef<HTMLDivElement>(null);
+  const [isOpen, setIsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [filter, setFilter] = useState<NotificationType | 'ALL'>('ALL');
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
- const effectiveUid = currentUserId || '';
+  const effectiveUid = currentUserId || '';
 
- const fetchNotifications = () => {
- try {
- const res = NotificationService.getMyNotifications(
- { authUid: effectiveUid, role: activeRole },
- {
- unreadOnly,
- typeFilter: filter,
- limit: 30,
- }
- );
- setNotifications(res.notifications);
- setUnreadCount(res.unreadCount);
- } catch (err) {
- console.warn('[NotificationCenter] Fetch error:', err);
- }
- };
+  const fetchNotifications = async () => {
+    try {
+      setLoadError(null);
+      const res = await NotificationService.fetchMyNotifications(
+        { authUid: effectiveUid, role: activeRole },
+        {
+          unreadOnly,
+          typeFilter: filter,
+          limit: 30,
+        }
+      );
+      setNotifications(res.notifications);
+      setUnreadCount(res.unreadCount);
+    } catch (err: any) {
+      console.warn('[NotificationCenter] Fetch error:', err);
+      setLoadError(err?.message || 'Unable to load notifications.');
+    }
+  };
 
- useEffect(() => {
- fetchNotifications();
- const interval = setInterval(fetchNotifications, 5000);
- return () => clearInterval(interval);
- }, [effectiveUid, activeRole, filter, unreadOnly]);
+  useEffect(() => {
+    fetchNotifications();
+    const interval = setInterval(fetchNotifications, 15000);
+    return () => clearInterval(interval);
+  }, [effectiveUid, activeRole, filter, unreadOnly]);
 
  // Close dropdown when clicked outside
  useEffect(() => {
@@ -77,24 +80,24 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
  return () => document.removeEventListener('mousedown', handleClickOutside);
  }, [isOpen]);
 
- const handleMarkAsRead = (id: string, e?: React.MouseEvent) => {
- e?.stopPropagation();
- try {
- NotificationService.markAsRead(id, { authUid: effectiveUid, role: activeRole });
- fetchNotifications();
- } catch (err) {
- console.warn('[NotificationCenter] Mark read failed:', err);
- }
- };
+  const handleMarkAsRead = async (id: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    try {
+      await NotificationService.markAsReadAsync(id, { authUid: effectiveUid, role: activeRole });
+      await fetchNotifications();
+    } catch (err) {
+      console.warn('[NotificationCenter] Mark read failed:', err);
+    }
+  };
 
- const handleMarkAllAsRead = () => {
- try {
- NotificationService.markAllAsRead({ authUid: effectiveUid, role: activeRole });
- fetchNotifications();
- } catch (err) {
- console.warn('[NotificationCenter] Mark all read failed:', err);
- }
- };
+  const handleMarkAllAsRead = async () => {
+    try {
+      await NotificationService.markAllAsReadAsync({ authUid: effectiveUid, role: activeRole });
+      await fetchNotifications();
+    } catch (err) {
+      console.warn('[NotificationCenter] Mark all read failed:', err);
+    }
+  };
 
  const handleItemClick = (n: AppNotification) => {
  if (!n.isRead) {

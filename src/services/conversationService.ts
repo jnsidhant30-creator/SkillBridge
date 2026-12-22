@@ -23,7 +23,7 @@ import {
  QueryDocumentSnapshot,
  serverTimestamp,
 } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { ref, uploadBytes, getBlob } from 'firebase/storage';
 import { db, storage, app } from '../lib/firebase';
 import type {
  Conversation,
@@ -131,11 +131,12 @@ export class ConversationService {
  }
 
  // -----------------------------------------------------------------------
- // 6. Get Attachment Download URL
+ // 6. Get Attachment Object URL (Authenticated Storage Read)
  // -----------------------------------------------------------------------
  static async getAttachmentUrl(storagePath: string): Promise<string> {
  if (!storage) throw new Error('Firebase Storage not initialized');
- return getDownloadURL(ref(storage, storagePath));
+ const blob = await getBlob(ref(storage, storagePath));
+ return URL.createObjectURL(blob);
  }
 
  // -----------------------------------------------------------------------

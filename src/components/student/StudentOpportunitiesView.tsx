@@ -26,7 +26,7 @@ import {
  X,
  Zap,
 } from 'lucide-react';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { ref, uploadBytes } from 'firebase/storage';
 import { storage } from '../../lib/firebase';
 import { Opportunity, normalizeOpportunity } from '../../types/opportunity';
 import { Student } from '../../types/user';
@@ -76,7 +76,7 @@ export const StudentOpportunitiesView: React.FC<StudentOpportunitiesViewProps> =
  const [coverLetterText, setCoverLetterText] = useState('');
  const [resumeOption, setResumeOption] = useState<'PROFILE' | 'CUSTOM'>('PROFILE');
  const [resumeFile, setResumeFile] = useState<File | null>(null);
- const [customResumeUrl, setCustomResumeUrl] = useState<string | null>(null);
+ const [customResumeStoragePath, setCustomResumeStoragePath] = useState<string | null>(null);
  const [modalApplyError, setModalApplyError] = useState<string | null>(null);
 
  // Match Intelligence State for the active detail view
@@ -131,7 +131,7 @@ export const StudentOpportunitiesView: React.FC<StudentOpportunitiesViewProps> =
  setProjectUrl('');
  setResumeOption('PROFILE');
  setResumeFile(null);
- setCustomResumeUrl(null);
+ setCustomResumeStoragePath(null);
  setModalApplyError(null);
  }, [selectedOppId]);
 
@@ -179,29 +179,36 @@ export const StudentOpportunitiesView: React.FC<StudentOpportunitiesViewProps> =
  // Authoritative Application submission
  const handleApply = async (
  opp: Opportunity,
- options?: { coverLetter?: string; resumeUrl?: string; projectUrl?: string }
+ options?: { coverLetter?: string; resumeUrl?: string; resumeStoragePath?: string; projectUrl?: string }
  ) => {
  setIsApplying(true);
  setApplyError(null);
  setModalApplyError(null);
  try {
  let resumeUrl = options?.resumeUrl;
+ let resumeStoragePath = options?.resumeStoragePath;
  if (resumeOption === 'CUSTOM') {
  if (!resumeFile || !storage) throw new Error('Select a PDF resume and check your connection.');
- resumeUrl = customResumeUrl || undefined;
- if (!resumeUrl) {
- const path = ref(storage, `resumes/${student.uid}/${crypto.randomUUID()}.pdf`);
- await uploadBytes(path, resumeFile, { contentType: 'application/pdf' });
- resumeUrl = await getDownloadURL(path);
- setCustomResumeUrl(resumeUrl);
+ resumeUrl = undefined;
+ resumeStoragePath = customResumeStoragePath || undefined;
+ if (!resumeStoragePath) {
+ const storagePath = `resumes/${student.uid}/${crypto.randomUUID()}.pdf`;
+ const storageRef = ref(storage, storagePath);
+ await uploadBytes(storageRef, resumeFile, { contentType: 'application/pdf' });
+ resumeStoragePath = storagePath;
+ setCustomResumeStoragePath(storagePath);
  }
  }
- await ApplicationService.applyForOpportunityAuthoritative(student, opp, { ...options, resumeUrl });
+ await ApplicationService.applyForOpportunityAuthoritative(student, opp, {
+ ...options,
+ resumeUrl,
+ resumeStoragePath,
+ });
  setApplySuccessOppId(opp.id);
  setShowApplyModal(false);
  setCoverLetterText('');
  setResumeFile(null);
- setCustomResumeUrl(null);
+ setCustomResumeStoragePath(null);
  onApplicationSubmitted?.();
  } catch (err: any) {
  console.error('[StudentOpportunitiesView] Application submission error:', err);
@@ -1084,7 +1091,7 @@ export const StudentOpportunitiesView: React.FC<StudentOpportunitiesViewProps> =
  onChange={(e) => {
  const file = e.target.files?.[0];
  if (file) {
- setCustomResumeUrl(null);
+ setCustomResumeStoragePath(null);
  setResumeFile(null);
  if (file.type !== 'application/pdf') {
  setModalApplyError('Choose a PDF file.');
@@ -1135,6 +1142,7 @@ export const StudentOpportunitiesView: React.FC<StudentOpportunitiesViewProps> =
  projectUrl: projectUrl.trim(),
  coverLetter: coverLetterText,
  resumeUrl: student.resumeUrl,
+ resumeStoragePath: student.resumeStoragePath,
  });
  }}
  className="px-5 py-2 rounded-lg bg-[#1457D9] hover:bg-[#1048B8] disabled:opacity-50 text-white text-xs font-semibold shadow-sm transition inline-flex items-center space-x-2"

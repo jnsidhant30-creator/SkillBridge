@@ -30,6 +30,8 @@ import { AdminStatCard } from '../../components/admin/AdminStatCard';
 import { AdminConfirmDialog } from '../../components/admin/AdminConfirmDialog';
 import { AdminLoadingState } from '../../components/admin/AdminLoadingState';
 import { useFirebaseAuth } from '../../context/AuthContext';
+import { sanitizeExternalUrl } from '../../lib/urlSafety';
+import { AdminActionBanner, AdminBannerState } from '../../components/admin/AdminActionBanner';
 
 export const AdminInstitutions: React.FC = () => {
   const { currentUser } = useFirebaseAuth();
@@ -59,6 +61,7 @@ export const AdminInstitutions: React.FC = () => {
   const [formError, setFormError] = useState('');
   const [formSubmitting, setFormSubmitting] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [banner, setBanner] = useState<AdminBannerState | null>(null);
 
   const loadInstitutions = async () => {
     setLoading(true);
@@ -110,28 +113,62 @@ export const AdminInstitutions: React.FC = () => {
     }
   };
 
-  const handleConfirmAction = async (reason?: string) => {
-    if (!actionTarget || !actionType) return;
+  const executeInstitutionAction = async (
+    target: AdminInstitutionRecord,
+    type: 'approve' | 'reject' | 'suspend' | 'reactivate',
+    reason?: string
+  ) => {
     setActionLoading(true);
+    setBanner(null);
     try {
       const actorUid = currentUser?.uid || 'admin';
-      if (actionType === 'approve') {
-        await AdminService.approveInstitution(actionTarget.id, actorUid, reason);
-      } else if (actionType === 'reject') {
-        await AdminService.rejectInstitution(actionTarget.id, actorUid, reason || '');
-      } else if (actionType === 'suspend') {
-        await AdminService.suspendInstitution(actionTarget.id, actorUid, reason || '');
-      } else if (actionType === 'reactivate') {
-        await AdminService.reactivateInstitution(actionTarget.id, actorUid);
+      const targetUid = target.userId || target.id;
+      const res =
+        type === 'approve'
+          ? await AdminService.approveInstitution(target.id, actorUid, reason, targetUid)
+          : type === 'reject'
+          ? await AdminService.rejectInstitution(target.id, actorUid, reason || '', targetUid)
+          : type === 'suspend'
+          ? await AdminService.suspendInstitution(target.id, actorUid, reason || '', targetUid)
+          : await AdminService.reactivateInstitution(target.id, actorUid, targetUid);
+
+      if (res.success && res.partialSuccess) {
+        setBanner({
+          type: 'warning',
+          message: `Updated "${target.name}", but synchronization was partial: ${res.warning}`,
+          onRetry: () => executeInstitutionAction(target, type, reason),
+        });
+        await loadInstitutions();
+      } else if (res.success) {
+        setBanner({
+          type: 'success',
+          message: `Updated institution "${target.name}" (${type}).`,
+        });
+        await loadInstitutions();
+      } else {
+        setBanner({
+          type: 'error',
+          message: res.error || 'Institution action failed. Please try again.',
+          onRetry: () => executeInstitutionAction(target, type, reason),
+        });
       }
       setActionType(null);
       setActionTarget(null);
-      await loadInstitutions();
-    } catch (err) {
+    } catch (err: any) {
       console.error('[AdminInstitutions] Action failed:', err);
+      setBanner({
+        type: 'error',
+        message: err?.message || 'Institution action failed.',
+        onRetry: () => executeInstitutionAction(target, type, reason),
+      });
     } finally {
       setActionLoading(false);
     }
+  };
+
+  const handleConfirmAction = async (reason?: string) => {
+    if (!actionTarget || !actionType) return;
+    await executeInstitutionAction(actionTarget, actionType, reason);
   };
 
   const columns: Column<AdminInstitutionRecord>[] = [
@@ -147,11 +184,11 @@ export const AdminInstitutions: React.FC = () => {
           <div>
             <div className="font-bold text-[#15243D] hover:text-[#1457D9] transition flex items-center gap-1.5">
               <span>{inst.name}</span>
-              {inst.website && (
+              {sanitizeExternalUrl(inst.website, true) && (
                 <a
-                  href={inst.website.startsWith('http') ? inst.website : `https://${inst.website}`}
+                  href={sanitizeExternalUrl(inst.website, true)!}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
                   className="text-[#52627A] hover:text-[#1457D9]"
                 >
@@ -287,6 +324,8 @@ export const AdminInstitutions: React.FC = () => {
           </button>
         </div>
       )}
+
+      <AdminActionBanner banner={banner} onDismiss={() => setBanner(null)} />
 
             {/* 4 Institution Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">

@@ -33,6 +33,9 @@ export interface Student {
  phone?: string;
  institutionId?: string;
  institutionName?: string;
+ declaredInstitutionId?: string;
+ declaredInstitutionName?: string;
+ institutionAffiliationStatus?: 'UNVERIFIED' | 'PENDING' | 'VERIFIED';
  registrationNumber?: string;
  department?: string;
  degree?: string;
@@ -45,6 +48,21 @@ export interface Student {
  bio?: string;
  profilePhotoUrl?: string;
  skills: Skill[];
+ assessedSkills?: Array<{
+   skillName: string;
+   score: number;
+   assessmentId?: string;
+   resultId?: string;
+   assessedAt?: string;
+   serverAuthoritative?: boolean;
+ }>;
+ verifiedSkillEvidence?: Array<{
+   name: string;
+   score: number;
+   verified: boolean;
+   institutionId?: string;
+   verifiedAt?: string;
+ }>;
  certifications?: Certification[];
  projects?: StudentProject[];
  experience?: StudentExperience[];
@@ -52,6 +70,16 @@ export interface Student {
  linkedin?: string;
  portfolio?: string;
  resumeUrl?: string;
+ resumeStoragePath?: string;
+ shareWithRecruiters?: boolean;
+ shareResumeWithRecruiters?: boolean;
+ shareCertificatesWithRecruiters?: boolean;
+ sharePortfolioWithRecruiters?: boolean;
+ sharingConsent?: {
+ resume?: boolean;
+ certificates?: boolean;
+ portfolio?: boolean;
+ };
  readinessScore: number;
  profileCompletion: number;
  createdAt: string;

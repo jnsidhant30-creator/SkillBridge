@@ -7,8 +7,6 @@ export default defineConfig((env) =>
     defineConfig({
       test: {
         exclude: [...configDefaults.exclude, 'SkillBridge-Internship-Update/**'],
-        fileParallelism: false,
-        maxWorkers: 1,
       },
     })
   )

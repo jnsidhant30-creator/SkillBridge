@@ -24,6 +24,11 @@ export const ScheduleInterviewModal: React.FC<ScheduleInterviewModalProps> = ({
  const [notes, setNotes] = useState('');
  const [error, setError] = useState<string | null>(null);
  const [isSubmitting, setIsSubmitting] = useState(false);
+ const [idempotencyKey] = useState(
+   () => `int_${application.id}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+ );
+ const localTimezone =
+   typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC';
 
  const handleSubmit = async (e: React.FormEvent) => {
  e.preventDefault();
@@ -31,17 +36,19 @@ export const ScheduleInterviewModal: React.FC<ScheduleInterviewModalProps> = ({
  setIsSubmitting(true);
 
  try {
- await InterviewService.createInterview(
- {
- applicationId: application.id,
- mode,
- scheduledAt: new Date(scheduledDate).toISOString(),
- location: mode === 'OFFLINE' ? location : undefined,
- meetingUrl: mode === 'ONLINE' ? meetingUrl : undefined,
- notes: notes.trim() || undefined,
- },
- 'INDUSTRY'
- );
+     await InterviewService.createInterview(
+       {
+         applicationId: application.id,
+         mode,
+         scheduledAt: new Date(scheduledDate).toISOString(),
+         timezone: localTimezone,
+         location: mode === 'OFFLINE' ? location : undefined,
+         meetingUrl: mode === 'ONLINE' ? meetingUrl : undefined,
+         notes: notes.trim() || undefined,
+         idempotencyKey,
+       },
+       'INDUSTRY'
+     );
  onScheduled();
  onClose();
  } catch (err: any) {

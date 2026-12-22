@@ -88,7 +88,7 @@ export const ApplicationService = {
  async createApplication(
  student: Student,
  opportunity: Opportunity,
- options?: { coverLetter?: string; resumeUrl?: string; projectUrl?: string }
+ options?: { coverLetter?: string; resumeUrl?: string; resumeStoragePath?: string; projectUrl?: string }
  ): Promise<Application> {
  if (!student || !student.uid) {
  throw new Error('Authentication required: Unauthenticated users cannot apply.');
@@ -138,13 +138,14 @@ export const ApplicationService = {
  try {
  const functions = getFunctions();
  const callable = httpsCallable<
- { opportunityId: string; coverLetter?: string; resumeUrl?: string; projectUrl?: string },
+ { opportunityId: string; coverLetter?: string; resumeUrl?: string; resumeStoragePath?: string; projectUrl?: string },
  { success: boolean; applicationId: string }
  >(functions, 'createApplicationAuthoritative');
  const result = await callable({
  opportunityId: opportunity.id,
  ...(options?.coverLetter && { coverLetter: options.coverLetter }),
  ...(options?.resumeUrl && { resumeUrl: options.resumeUrl }),
+ ...(options?.resumeStoragePath && { resumeStoragePath: options.resumeStoragePath }),
  ...(options?.projectUrl && { projectUrl: options.projectUrl }),
  });
  if (result?.data?.applicationId) {
@@ -201,6 +202,7 @@ export const ApplicationService = {
  projectUrl: options?.projectUrl?.trim() || undefined,
  coverLetter: options?.coverLetter?.trim() || undefined,
  resumeUrl: options?.resumeUrl?.trim() || student.resumeUrl || undefined,
+ resumeStoragePath: options?.resumeStoragePath?.trim() || student.resumeStoragePath || undefined,
  statusHistory: [
  {
  status: 'APPLIED',
@@ -233,7 +235,7 @@ export const ApplicationService = {
  async applyForOpportunityAuthoritative(
  student: Student,
  opportunity: Opportunity,
- options?: { coverLetter?: string; resumeUrl?: string; projectUrl?: string }
+ options?: { coverLetter?: string; resumeUrl?: string; resumeStoragePath?: string; projectUrl?: string }
  ): Promise<Application> {
  return this.createApplication(student, opportunity, options);
  },

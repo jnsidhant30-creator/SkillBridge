@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
  BookOpen,
  CheckCircle2,
@@ -24,7 +24,7 @@ import {
  RequirementSource,
 } from '../../types/learning';
 import { LearningService } from '../../services/learningService';
-import { OpportunityService } from '../../services/opportunityService';
+import { FirestoreDataService } from '../../lib/firestoreService';
 import { ResourceDetailModal } from './ResourceDetailModal';
 
 interface LearningDashboardProps {
@@ -48,149 +48,196 @@ export const LearningDashboard: React.FC<LearningDashboardProps> = ({
  const [selectedTypeFilter, setSelectedTypeFilter] = useState<LearningResourceType | 'ALL'>('ALL');
  const [selectedDifficultyFilter, setSelectedDifficultyFilter] = useState('ALL');
 
- // Requirement source selector (Opportunity or Target)
- const publishedOpportunities = useMemo(() => {
- return OpportunityService.getPublishedOpportunities();
- }, [opportunities]);
+  const [allActiveResources, setAllActiveResources] = useState<LearningResource[]>([]);
+  const [publishedOpportunities, setPublishedOpportunities] = useState<Opportunity[]>(
+    opportunities.filter((o) => o.status === 'PUBLISHED')
+  );
+  const [selectedSourceId, setSelectedSourceId] = useState<string>(
+    opportunities.find((o) => o.status === 'PUBLISHED')?.id || ''
+  );
+  const [selectedResource, setSelectedResource] = useState<LearningResource | null>(null);
+  const [progressList, setProgressList] = useState<LearningProgress[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
- const [selectedSourceId, setSelectedSourceId] = useState<string>(
- publishedOpportunities[0]?.id || ''
- );
+  const loadLearningData = async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const [resources, progress, remoteOpps] = await Promise.all([
+        LearningService.fetchActiveLearningResources(),
+        LearningService.fetchMyLearningProgress(student.uid),
+        opportunities.length > 0
+          ? Promise.resolve(opportunities.filter((o) => o.status === 'PUBLISHED'))
+          : FirestoreDataService.getPublishedOpportunities(50),
+      ]);
+      setAllActiveResources(resources);
+      setProgressList(progress);
+      setPublishedOpportunities(remoteOpps);
+      setSelectedSourceId((prev) => prev || remoteOpps[0]?.id || '');
+      if (initialResourceId) {
+        const matched = resources.find((r) => r.id === initialResourceId) || null;
+        if (matched) setSelectedResource(matched);
+      }
+    } catch (err: any) {
+      setLoadError(err?.message || 'Unable to load learning catalog or progress.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
- // Selected resource for modal detail view
- const [selectedResource, setSelectedResource] = useState<LearningResource | null>(() => {
- if (initialResourceId) {
- return LearningService.getLearningResourceById(initialResourceId) || null;
- }
- return null;
- });
+  useEffect(() => {
+    if (student?.uid) {
+      loadLearningData();
+    }
+  }, [student?.uid]);
 
- // Learning progress for current student
- const [progressList, setProgressList] = useState<LearningProgress[]>(() => {
- return LearningService.getMyLearningProgress(student.uid);
- });
+  const refreshProgress = async () => {
+    const progress = await LearningService.fetchMyLearningProgress(student.uid);
+    setProgressList(progress);
+  };
 
- // Success toast/message state
- const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const requirementSource = useMemo<RequirementSource | undefined>(() => {
+    if (!selectedSourceId) return undefined;
+    const opp = publishedOpportunities.find((o) => o.id === selectedSourceId);
+    if (!opp) return undefined;
+    return {
+      type: 'OPPORTUNITY',
+      id: opp.id,
+      title: `${opp.title} (${opp.companyName})`,
+    };
+  }, [selectedSourceId, publishedOpportunities]);
 
- const refreshProgress = () => {
- setProgressList(LearningService.getMyLearningProgress(student.uid));
- };
+  const recommendationData = useMemo(() => {
+    if (!requirementSource) {
+      return {
+        recommendations: [],
+        notice: 'Select an opportunity or career target to generate skill-gap-based learning recommendations.',
+      };
+    }
+    return LearningService.computeRecommendedResources(
+      student,
+      requirementSource,
+      publishedOpportunities,
+      allActiveResources
+    );
+  }, [student, requirementSource, publishedOpportunities, allActiveResources]);
 
- // Active requirement source object
- const requirementSource = useMemo<RequirementSource | undefined>(() => {
- if (!selectedSourceId) return undefined;
- const opp = publishedOpportunities.find((o) => o.id === selectedSourceId);
- if (!opp) return undefined;
- return {
- type: 'OPPORTUNITY',
- id: opp.id,
- title: `${opp.title} (${opp.companyName})`,
- };
- }, [selectedSourceId, publishedOpportunities]);
+  const filteredCatalogResources = useMemo(() => {
+    return allActiveResources.filter((r) => {
+      if (selectedSkillFilter !== 'ALL' && r.skillName.trim().toLowerCase() !== selectedSkillFilter.trim().toLowerCase()) {
+        return false;
+      }
+      if (selectedTypeFilter !== 'ALL' && r.resourceType !== selectedTypeFilter) {
+        return false;
+      }
+      if (selectedDifficultyFilter !== 'ALL' && r.difficulty !== selectedDifficultyFilter) {
+        return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        return (
+          r.title.toLowerCase().includes(q) ||
+          r.skillName.toLowerCase().includes(q) ||
+          (r.provider && r.provider.toLowerCase().includes(q)) ||
+          (r.description && r.description.toLowerCase().includes(q))
+        );
+      }
+      return true;
+    });
+  }, [allActiveResources, selectedSkillFilter, selectedTypeFilter, selectedDifficultyFilter, searchQuery]);
 
- // Recommendations calculated deterministically via skillGapEngine & recommendationEngine
- const recommendationData = useMemo(() => {
- if (!requirementSource) {
- return {
- recommendations: [],
- notice: 'Select an opportunity or career target to generate skill-gap-based learning recommendations.',
- };
- }
- return LearningService.getRecommendedResources(student, requirementSource);
- }, [student, requirementSource]);
+  const availableSkills = useMemo(() => {
+    const set = new Set<string>();
+    allActiveResources.forEach((r) => set.add(r.skillName));
+    return Array.from(set).sort();
+  }, [allActiveResources]);
 
- // All active resources available in catalog
- const allActiveResources = useMemo(() => {
- return LearningService.getActiveLearningResources();
- }, []);
+  const progressMap = useMemo(() => {
+    const map = new Map<string, LearningProgress>();
+    progressList.forEach((p) => map.set(p.resourceId, p));
+    return map;
+  }, [progressList]);
 
- // Filtered resources for "All Resources" catalog tab
- const filteredCatalogResources = useMemo(() => {
- return LearningService.getActiveLearningResources({
- skill: selectedSkillFilter,
- resourceType: selectedTypeFilter,
- difficulty: selectedDifficultyFilter,
- search: searchQuery,
- });
- }, [selectedSkillFilter, selectedTypeFilter, selectedDifficultyFilter, searchQuery]);
+  const resourceById = useMemo(
+    () => new Map(allActiveResources.map((r) => [r.id, r])),
+    [allActiveResources]
+  );
 
- // Distinct skills for filter dropdown
- const availableSkills = useMemo(() => {
- const set = new Set<string>();
- allActiveResources.forEach((r) => set.add(r.skillName));
- return Array.from(set).sort();
- }, [allActiveResources]);
+  const inProgressResources = useMemo(() => {
+    const list: { resource: LearningResource; progress: LearningProgress }[] = [];
+    progressList
+      .filter((p) => p.status === 'IN_PROGRESS')
+      .forEach((p) => {
+        const res = resourceById.get(p.resourceId);
+        if (res && res.isActive) {
+          list.push({ resource: res, progress: p });
+        }
+      });
+    return list;
+  }, [progressList, resourceById]);
 
- // Progress lookup map by resourceId
- const progressMap = useMemo(() => {
- const map = new Map<string, LearningProgress>();
- progressList.forEach((p) => map.set(p.resourceId, p));
- return map;
- }, [progressList]);
+  const completedResources = useMemo(() => {
+    const list: { resource: LearningResource; progress: LearningProgress }[] = [];
+    progressList
+      .filter((p) => p.status === 'COMPLETED')
+      .forEach((p) => {
+        const res = resourceById.get(p.resourceId);
+        if (res) {
+          list.push({ resource: res, progress: p });
+        }
+      });
+    return list;
+  }, [progressList, resourceById]);
 
- // In-progress and completed lists
- const inProgressResources = useMemo(() => {
- const list: { resource: LearningResource; progress: LearningProgress }[] = [];
- progressList
- .filter((p) => p.status === 'IN_PROGRESS')
- .forEach((p) => {
- const res = LearningService.getLearningResourceById(p.resourceId);
- if (res && res.isActive) {
- list.push({ resource: res, progress: p });
- }
- });
- return list;
- }, [progressList]);
+  const handleStartResource = async (resourceId: string) => {
+    try {
+      await LearningService.startLearningResourceAsync(student.uid, student.uid, resourceId);
+      await refreshProgress();
+      setFeedbackMessage('Resource marked as In Progress. Happy learning!');
+      setTimeout(() => setFeedbackMessage(null), 4000);
+      if (selectedResource && selectedResource.id === resourceId) {
+        setSelectedResource({ ...selectedResource });
+      }
+    } catch (err: any) {
+      setFeedbackMessage(err.message || 'Failed to start learning resource');
+      setTimeout(() => setFeedbackMessage(null), 4000);
+    }
+  };
 
- const completedResources = useMemo(() => {
- const list: { resource: LearningResource; progress: LearningProgress }[] = [];
- progressList
- .filter((p) => p.status === 'COMPLETED')
- .forEach((p) => {
- const res = LearningService.getLearningResourceById(p.resourceId);
- if (res) {
- list.push({ resource: res, progress: p });
- }
- });
- return list;
- }, [progressList]);
-
- // Action handlers
- const handleStartResource = (resourceId: string) => {
- try {
- LearningService.startLearningResource(student.uid, student.uid, resourceId);
- refreshProgress();
- setFeedbackMessage('Resource marked as In Progress. Happy learning!');
- setTimeout(() => setFeedbackMessage(null), 4000);
- if (selectedResource && selectedResource.id === resourceId) {
- setSelectedResource({ ...selectedResource });
- }
- } catch (err: any) {
- setFeedbackMessage(err.message || 'Failed to start learning resource');
- setTimeout(() => setFeedbackMessage(null), 4000);
- }
- };
-
- const handleCompleteResource = (resourceId: string) => {
- try {
- const result = LearningService.completeLearningResource(student.uid, student.uid, resourceId);
- refreshProgress();
- setFeedbackMessage(
- `Learning evidence recorded for ${result.evidence.resourceTitle}. Skill proficiency score remains unchanged per academic guidelines.`
- );
- setTimeout(() => setFeedbackMessage(null), 6000);
- if (selectedResource && selectedResource.id === resourceId) {
- setSelectedResource({ ...selectedResource });
- }
- } catch (err: any) {
- setFeedbackMessage(err.message || 'Failed to complete learning resource');
- setTimeout(() => setFeedbackMessage(null), 4000);
- }
- };
+  const handleCompleteResource = async (resourceId: string) => {
+    try {
+      const result = await LearningService.completeLearningResourceAsync(student.uid, student.uid, resourceId);
+      await refreshProgress();
+      setFeedbackMessage(
+        `Learning evidence recorded for ${result.evidence.resourceTitle}. Skill proficiency score remains unchanged per academic guidelines.`
+      );
+      setTimeout(() => setFeedbackMessage(null), 6000);
+      if (selectedResource && selectedResource.id === resourceId) {
+        setSelectedResource({ ...selectedResource });
+      }
+    } catch (err: any) {
+      setFeedbackMessage(err.message || 'Failed to complete learning resource');
+      setTimeout(() => setFeedbackMessage(null), 4000);
+    }
+  };
 
  return (
  <div id="learning-dashboard-container" className="w-full space-y-4">
+ {loadError && (
+   <div role="alert" className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between gap-2">
+     <span>{loadError}</span>
+     <button type="button" onClick={loadLearningData} className="px-2.5 py-1 bg-[#1457D9] text-white rounded font-semibold cursor-pointer">
+       Retry
+     </button>
+   </div>
+ )}
+ {isLoading && (
+   <div className="p-4 rounded-lg bg-white border border-[#DBE8F7] text-xs text-[#52627A]">
+     Loading learning catalog and progress...
+   </div>
+ )}
  {/* Header Banner */}
  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-5 rounded-lg text-[#15243D] shadow-2xs border border-[#DBE8F7]">
  <div className="space-y-1.5">

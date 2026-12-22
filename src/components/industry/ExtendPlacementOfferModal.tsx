@@ -30,6 +30,9 @@ export const ExtendPlacementOfferModal: React.FC<ExtendPlacementOfferModalProps>
  );
  const [error, setError] = useState<string | null>(null);
  const [isSubmitting, setIsSubmitting] = useState(false);
+ const [idempotencyKey] = useState(
+   () => `plc_${application.id}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+ );
 
  const handleSubmit = async (e: React.FormEvent) => {
  e.preventDefault();
@@ -37,17 +40,18 @@ export const ExtendPlacementOfferModal: React.FC<ExtendPlacementOfferModalProps>
  setIsSubmitting(true);
 
  try {
- await PlacementService.createPlacementOffer(
- {
- applicationId: application.id,
- placementType,
- offerDate: new Date().toISOString(),
- joiningDate: new Date(joiningDate).toISOString(),
- packageOrStipend: packageOrStipend.trim(),
- terms: terms.trim() || undefined,
- },
- 'INDUSTRY'
- );
+     await PlacementService.createPlacementOffer(
+       {
+         applicationId: application.id,
+         placementType,
+         offerDate: new Date().toISOString(),
+         joiningDate: new Date(joiningDate).toISOString(),
+         packageOrStipend: packageOrStipend.trim(),
+         terms: terms.trim() || undefined,
+         idempotencyKey,
+       },
+       'INDUSTRY'
+     );
  onOfferExtended();
  onClose();
  } catch (err: any) {

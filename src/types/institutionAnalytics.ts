@@ -103,6 +103,17 @@ export interface PlacementAnalytics {
  placementsByIndustry: { industryName: string; count: number }[];
 }
 
+export interface InstitutionAnalyticsDataAvailability {
+ hasStudents: boolean;
+ hasApplications: boolean;
+ hasCertifications: boolean;
+ hasPlacements: boolean;
+ hasLearningActivity: boolean;
+ hasCareerTargets: boolean;
+ studentsTruncated?: boolean;
+ opportunitiesTruncated?: boolean;
+}
+
 export interface InstitutionAnalyticsPayload {
  institutionId: string;
  institutionName: string;
@@ -138,5 +149,6 @@ export interface InstitutionAnalyticsPayload {
  degree?: string | 'ALL';
  timeRange?: string;
  };
+ dataAvailability?: InstitutionAnalyticsDataAvailability;
  learningNotice?: string;
 }

@@ -43,5 +43,6 @@ export interface Application {
  coverLetter?: string;
  projectUrl?: string;
  resumeUrl?: string;
+ resumeStoragePath?: string;
  statusHistory?: StatusHistoryEntry[];
 }

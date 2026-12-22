@@ -25,6 +25,8 @@ import { AdminStatCard } from '../../components/admin/AdminStatCard';
 import { AdminEmptyState } from '../../components/admin/AdminEmptyState';
 import { AdminLoadingState } from '../../components/admin/AdminLoadingState';
 import { useFirebaseAuth } from '../../context/AuthContext';
+import { sanitizeExternalUrl } from '../../lib/urlSafety';
+import { AdminActionBanner, AdminBannerState } from '../../components/admin/AdminActionBanner';
 
 export const AdminApprovals: React.FC = () => {
   const { currentUser } = useFirebaseAuth();
@@ -38,7 +40,7 @@ export const AdminApprovals: React.FC = () => {
   const [actionTarget, setActionTarget] = useState<AdminApprovalItem | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [notification, setNotification] = useState<AdminBannerState | null>(null);
 
   const loadApprovals = async () => {
     setLoading(true);
@@ -58,50 +60,62 @@ export const AdminApprovals: React.FC = () => {
     loadApprovals();
   }, []);
 
-  const handleConfirmAction = async (reason?: string) => {
-    if (!actionTarget || !actionType) return;
+  const executeApprovalAction = async (
+    target: AdminApprovalItem,
+    type: 'approve' | 'reject',
+    reason?: string
+  ) => {
     setActionLoading(true);
     setNotification(null);
 
     try {
       const actorUid = currentUser?.uid || 'admin';
-      let res;
-      if (actionTarget.entityType === 'INSTITUTION') {
-        if (actionType === 'approve') {
-          res = await AdminService.approveInstitution(actionTarget.id, actorUid, reason);
-        } else {
-          res = await AdminService.rejectInstitution(actionTarget.id, actorUid, reason || '');
-        }
-      } else {
-        if (actionType === 'approve') {
-          res = await AdminService.approveIndustry(actionTarget.id, actorUid, reason);
-        } else {
-          res = await AdminService.rejectIndustry(actionTarget.id, actorUid, reason || '');
-        }
-      }
+      const targetUid = target.targetUid || target.id;
+      const res =
+        target.entityType === 'INSTITUTION'
+          ? type === 'approve'
+            ? await AdminService.approveInstitution(target.id, actorUid, reason, targetUid)
+            : await AdminService.rejectInstitution(target.id, actorUid, reason || '', targetUid)
+          : type === 'approve'
+          ? await AdminService.approveIndustry(target.id, actorUid, reason, targetUid)
+          : await AdminService.rejectIndustry(target.id, actorUid, reason || '', targetUid);
 
-      if (res.success) {
+      if (res.success && res.partialSuccess) {
+        setNotification({
+          type: 'warning',
+          message: `Record updated for "${target.name}", but synchronization was incomplete: ${res.warning}`,
+          onRetry: () => executeApprovalAction(target, type, reason),
+        });
+        await loadApprovals();
+      } else if (res.success) {
         setNotification({
           type: 'success',
-          message: `Successfully ${actionType === 'approve' ? 'approved' : 'rejected'} "${actionTarget.name}".`,
+          message: `Successfully ${type === 'approve' ? 'approved' : 'rejected'} "${target.name}".`,
         });
         await loadApprovals();
       } else {
         setNotification({
           type: 'error',
           message: res.error || 'Operation failed. Please try again.',
+          onRetry: () => executeApprovalAction(target, type, reason),
         });
       }
     } catch (err: any) {
       setNotification({
         type: 'error',
         message: err?.message || 'Network error executing approval.',
+        onRetry: () => executeApprovalAction(target, type, reason),
       });
     } finally {
       setActionLoading(false);
       setActionType(null);
       setActionTarget(null);
     }
+  };
+
+  const handleConfirmAction = async (reason?: string) => {
+    if (!actionTarget || !actionType) return;
+    await executeApprovalAction(actionTarget, actionType, reason);
   };
 
   const filteredItems = items.filter((item) => {
@@ -128,18 +142,7 @@ export const AdminApprovals: React.FC = () => {
         </div>
       )}
 
-      {notification && (
-        <div
-          className={`p-3.5 rounded-md text-xs font-medium flex items-center justify-between border ${
-            notification.type === 'success'
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              : 'bg-rose-50 text-rose-800 border-rose-200'
-          }`}
-        >
-          <span>{notification.message}</span>
-          <button onClick={() => setNotification(null)} className="text-[#52627A] hover:text-[#52627A] font-bold ml-4">✕</button>
-        </div>
-      )}
+      <AdminActionBanner banner={notification} onDismiss={() => setNotification(null)} />
 
             {/* 3 Metric Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
@@ -245,11 +248,11 @@ export const AdminApprovals: React.FC = () => {
                   <div className="text-xs text-[#52627A] flex flex-wrap items-center gap-x-4 gap-y-1">
                     <span>Email: <strong className="text-[#15243D] font-medium">{item.contactEmail}</strong></span>
                     <span>Location: <strong className="text-[#15243D] font-medium">{item.location}</strong></span>
-                    {item.website && (
+                    {sanitizeExternalUrl(item.website, true) && (
                       <a
-                        href={item.website.startsWith('http') ? item.website : `https://${item.website}`}
+                        href={sanitizeExternalUrl(item.website, true)!}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="text-[#15243D] hover:text-[#15243D] underline flex items-center gap-0.5"
                       >
                         <span>Website</span>

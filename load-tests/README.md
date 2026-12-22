@@ -31,12 +31,14 @@ Comprehensive, production-grade load and performance testing suite for the Skill
 > - Read-only tests (`ALLOW_WRITES=false`) can safely benchmark Firestore read limits and CDN latencies.
 
 ### Setup Environment
-Copy `.env.example` to `.env` or set environment variables before running:
+Copy `load-tests/.env.example` to `load-tests/.env` (keeping placeholders replaced only in your untracked `.env`) or set environment variables before running:
 ```powershell
 # Set via PowerShell environment variables:
 $env:BASE_URL="http://localhost:5173" # or https://skillbridge-skills.vercel.app
 $env:FIREBASE_PROJECT="skillbridge-ff3f4"
-$env:FIREBASE_API_KEY="AIzaSyCGsERU10wuabiVe708N-mOHLMhOT6j2u0"
+# Public Firebase Web API key used by load-tests/config.js (__ENV.FIREBASE_API_KEY) for cloud Auth REST sign-in;
+# defaults to "emulator" when USE_EMULATORS is active.
+$env:FIREBASE_API_KEY="YOUR_FIREBASE_WEB_API_KEY"
 $env:ALLOW_WRITES="false"
 
 # Synthetic test accounts (optional for auth journey):

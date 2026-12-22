@@ -116,7 +116,7 @@ export function calculateProfileCompletion(student: Partial<Student>): number {
  if (student.projects && student.projects.length >= 1) score += 15;
  if (student.bio) score += 10;
  if (student.github || student.linkedin || student.portfolio) score += 10;
- if (student.resumeUrl) score += 10;
+ if (student.resumeUrl || student.resumeStoragePath) score += 10;
  return Math.min(score, 100);
 }
 
@@ -216,8 +216,10 @@ export const StudentService = {
  fullName: candidateProfile.fullName!.trim(),
  email: candidateProfile.email!.trim(),
  phone: candidateProfile.phone?.trim() || '',
- institutionId: candidateProfile.institutionId?.trim() || '',
+ institutionId: '',
  institutionName: candidateProfile.institutionName?.trim() || '',
+ declaredInstitutionId: candidateProfile.declaredInstitutionId?.trim() || undefined,
+ declaredInstitutionName: candidateProfile.declaredInstitutionName?.trim() || candidateProfile.institutionName?.trim() || undefined,
  registrationNumber: candidateProfile.registrationNumber?.trim() || '',
  department: candidateProfile.department?.trim() || '',
  degree: candidateProfile.degree?.trim() || '',
@@ -237,6 +239,7 @@ export const StudentService = {
  linkedin: candidateProfile.linkedin?.trim() || '',
  portfolio: candidateProfile.portfolio?.trim() || '',
  resumeUrl: candidateProfile.resumeUrl || '',
+ resumeStoragePath: candidateProfile.resumeStoragePath || '',
  readinessScore: 0,
  profileCompletion: 0,
  createdAt: now,
@@ -315,10 +318,22 @@ export const StudentService = {
  updatedAt: new Date().toISOString(),
  };
 
- // Strip protected fields from client modification
+ // Strip protected fields from client modification (including verified institutional affiliation)
+ delete (mergedStudent as any).institutionId;
+ delete (mergedStudent as any).institutionAffiliationStatus;
+ delete (mergedStudent as any).institutionVerifiedAt;
+ delete (mergedStudent as any).institutionVerifiedBy;
  delete (mergedStudent as any).isVerified;
+ delete (mergedStudent as any).verified;
  delete (mergedStudent as any).verifiedStatus;
+ delete (mergedStudent as any).verificationBadge;
+ delete (mergedStudent as any).institutionVerification;
  delete (mergedStudent as any).verifiedByInstitutionId;
+ delete (mergedStudent as any).assessedSkills;
+ delete (mergedStudent as any).verifiedSkills;
+ delete (mergedStudent as any).verifiedSkillEvidence;
+ delete (mergedStudent as any).trustedSkillScores;
+ delete (mergedStudent as any).verificationAudit;
 
  mergedStudent.profileCompletion = calculateProfileCompletion(mergedStudent);
  mergedStudent.readinessScore = calculateReadinessScore(mergedStudent);

@@ -137,4 +137,138 @@ describeIfStorageEmulator('Cloud Storage Security Rules', () => {
       })
     );
   });
+
+  it('TEST 3: resumes, certificates, and portfolio allow owner, platform admin, affiliated institution, and recruiters ONLY via active application grant or per-file-type consent', async () => {
+    const stuAffiliated = 'stu_affiliated_1';
+    const stuConsentedResumeOnly = 'stu_consent_resume_2';
+    const stuGenericShareOnly = 'stu_generic_share_3';
+    const instAffiliated = 'inst_affiliated_1';
+    const instUnrelated = 'inst_unrelated_2';
+    const instPending = 'inst_pending_3';
+    const indWithGrant = 'ind_grant_1';
+    const indWithoutGrant = 'ind_no_grant_2';
+    const indPending = 'ind_pending_3';
+    const pdfPayload = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const fs = ctx.firestore();
+      await setDoc(doc(fs, 'users', instAffiliated), {
+        role: 'INSTITUTION',
+        approvalStatus: 'APPROVED',
+        institutionId: instAffiliated,
+      });
+      await setDoc(doc(fs, 'users', instUnrelated), {
+        role: 'INSTITUTION',
+        approvalStatus: 'APPROVED',
+        institutionId: instUnrelated,
+      });
+      await setDoc(doc(fs, 'users', instPending), {
+        role: 'INSTITUTION',
+        approvalStatus: 'PENDING',
+        institutionId: instAffiliated,
+      });
+      await setDoc(doc(fs, 'users', indWithGrant), {
+        role: 'INDUSTRY',
+        approvalStatus: 'APPROVED',
+      });
+      await setDoc(doc(fs, 'users', indWithoutGrant), {
+        role: 'INDUSTRY',
+        approvalStatus: 'APPROVED',
+      });
+      await setDoc(doc(fs, 'users', indPending), {
+        role: 'INDUSTRY',
+        approvalStatus: 'PENDING',
+      });
+
+      await setDoc(doc(fs, 'students', stuAffiliated), {
+        uid: stuAffiliated,
+        institutionId: instAffiliated,
+        institutionAffiliationStatus: 'VERIFIED',
+      });
+      await setDoc(doc(fs, 'students', stuConsentedResumeOnly), {
+        uid: stuConsentedResumeOnly,
+        institutionId: instAffiliated,
+        institutionAffiliationStatus: 'VERIFIED',
+        shareResumeWithRecruiters: true,
+      });
+      await setDoc(doc(fs, 'students', stuGenericShareOnly), {
+        uid: stuGenericShareOnly,
+        institutionId: instAffiliated,
+        institutionAffiliationStatus: 'VERIFIED',
+        shareWithRecruiters: true,
+      });
+
+      // Authorized application storage grant between stuAffiliated and indWithGrant
+      await setDoc(doc(fs, 'storageAccessGrants', `${stuAffiliated}_${indWithGrant}`), {
+        studentId: stuAffiliated,
+        industryId: indWithGrant,
+        active: true,
+        allowedFileTypes: ['resumes', 'certificates', 'portfolio'],
+      });
+    });
+
+    const stuAffStorage = testEnv.authenticatedContext(stuAffiliated).storage();
+    const stuConsentStorage = testEnv.authenticatedContext(stuConsentedResumeOnly).storage();
+    const stuGenericStorage = testEnv.authenticatedContext(stuGenericShareOnly).storage();
+    const adminStorage = testEnv.authenticatedContext(AUTHORIZED_ADMIN_UID, { admin: true }).storage();
+    const instAffStorage = testEnv.authenticatedContext(instAffiliated).storage();
+    const instUnrelStorage = testEnv.authenticatedContext(instUnrelated).storage();
+    const instPendStorage = testEnv.authenticatedContext(instPending).storage();
+    const indGrantStorage = testEnv.authenticatedContext(indWithGrant).storage();
+    const indNoGrantStorage = testEnv.authenticatedContext(indWithoutGrant).storage();
+    const indPendStorage = testEnv.authenticatedContext(indPending).storage();
+
+    const resumePath = `resumes/${stuAffiliated}/cv.pdf`;
+    const certPath = `certificates/${stuAffiliated}/aws.pdf`;
+    const portfolioPath = `portfolio/${stuAffiliated}/demo.pdf`;
+    const consentedResumePath = `resumes/${stuConsentedResumeOnly}/cv.pdf`;
+    const consentedCertPath = `certificates/${stuConsentedResumeOnly}/cert.pdf`;
+    const genericResumePath = `resumes/${stuGenericShareOnly}/cv.pdf`;
+
+    // Upload by owners
+    await assertSucceeds(Promise.resolve(stuAffStorage.ref(resumePath).put(pdfPayload, { contentType: 'application/pdf' })));
+    await assertSucceeds(Promise.resolve(stuAffStorage.ref(certPath).put(pdfPayload, { contentType: 'application/pdf' })));
+    await assertSucceeds(Promise.resolve(stuAffStorage.ref(portfolioPath).put(pdfPayload, { contentType: 'application/pdf' })));
+    await assertSucceeds(Promise.resolve(stuConsentStorage.ref(consentedResumePath).put(pdfPayload, { contentType: 'application/pdf' })));
+    await assertSucceeds(Promise.resolve(stuConsentStorage.ref(consentedCertPath).put(pdfPayload, { contentType: 'application/pdf' })));
+    await assertSucceeds(Promise.resolve(stuGenericStorage.ref(genericResumePath).put(pdfPayload, { contentType: 'application/pdf' })));
+
+    // Owner and platform admin can read all
+    await assertSucceeds(stuAffStorage.ref(resumePath).getDownloadURL());
+    await assertSucceeds(adminStorage.ref(resumePath).getDownloadURL());
+    await assertSucceeds(adminStorage.ref(certPath).getDownloadURL());
+    await assertSucceeds(adminStorage.ref(portfolioPath).getDownloadURL());
+
+    // Affiliated approved institution can read; unrelated or pending institution denied
+    await assertSucceeds(instAffStorage.ref(resumePath).getDownloadURL());
+    await assertSucceeds(instAffStorage.ref(certPath).getDownloadURL());
+    await assertSucceeds(instAffStorage.ref(portfolioPath).getDownloadURL());
+
+    await assertFails(instUnrelStorage.ref(resumePath).getDownloadURL());
+    await assertFails(instUnrelStorage.ref(certPath).getDownloadURL());
+    await assertFails(instUnrelStorage.ref(portfolioPath).getDownloadURL());
+    await assertFails(instPendStorage.ref(resumePath).getDownloadURL());
+
+    // Recruiter with active grant can read; recruiter without grant denied; pending recruiter denied
+    await assertSucceeds(indGrantStorage.ref(resumePath).getDownloadURL());
+    await assertSucceeds(indGrantStorage.ref(certPath).getDownloadURL());
+    await assertSucceeds(indGrantStorage.ref(portfolioPath).getDownloadURL());
+
+    await assertFails(indNoGrantStorage.ref(resumePath).getDownloadURL());
+    await assertFails(indNoGrantStorage.ref(certPath).getDownloadURL());
+    await assertFails(indNoGrantStorage.ref(portfolioPath).getDownloadURL());
+    await assertFails(indPendStorage.ref(resumePath).getDownloadURL());
+
+    // Explicit per-file-type sharing consent only unlocks that file type (resumes yes, certificates no)
+    await assertSucceeds(indNoGrantStorage.ref(consentedResumePath).getDownloadURL());
+    await assertFails(indNoGrantStorage.ref(consentedCertPath).getDownloadURL());
+
+    // Generic shareWithRecruiters flag alone does NOT unlock private resumes
+    await assertFails(indNoGrantStorage.ref(genericResumePath).getDownloadURL());
+
+    // Cross-user write remains denied
+    await assertFails(
+      Promise.resolve(indGrantStorage.ref(`resumes/${stuAffiliated}/forged.pdf`).put(pdfPayload, { contentType: 'application/pdf' }))
+    );
+  }, 25000);
 });

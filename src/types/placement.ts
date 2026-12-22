@@ -5,7 +5,7 @@
 
 export type InterviewMode = 'ONLINE' | 'OFFLINE';
 
-export type InterviewStatus = 'SCHEDULED' | 'COMPLETED' | 'CANCELLED';
+export type InterviewStatus = 'SCHEDULED' | 'RESCHEDULED' | 'COMPLETED' | 'CANCELLED';
 
 export interface Interview {
  id: string;
@@ -19,9 +19,13 @@ export interface Interview {
 
  mode: InterviewMode;
  scheduledAt?: string; // ISO date-time string
+ timezone?: string;
  location?: string;
  meetingUrl?: string;
- notes?: string; // Private notes for industry/recruiter where authorized
+ meetingLink?: string;
+ idempotencyKey?: string;
+ cancellationReason?: string;
+ notes?: string; // Private notes for industry/recruiter stored in recruiterNotes
 
  status: InterviewStatus;
  createdAt: string;
@@ -58,6 +62,7 @@ export interface Placement {
 
  packageOrStipend?: string;
  terms?: string;
+ idempotencyKey?: string;
 
  createdAt: string;
  updatedAt: string;

@@ -12,9 +12,11 @@ service cloud.firestore {
     }
 
     function hasApprovedRole(role) {
-      return isAuthenticated() 
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == role
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.approvalStatus == 'APPROVED';
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.approvalStatus == 'APPROVED'
+        && !(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('status', 'ACTIVE') in ['SUSPENDED', 'DEACTIVATED', 'REJECTED']);
     }
 
     function isStudent() {
@@ -40,7 +42,7 @@ service cloud.firestore {
       );
     }
 
-    // Prevents students from self-verifying or mutating authoritative institutional fields
+    // Prevents students from self-verifying or mutating authoritative institutional or evidence fields
     function notModifyingAuthoritativeStudentFields() {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
         'isVerified',
@@ -48,28 +50,65 @@ service cloud.firestore {
         'verifiedStatus',
         'verificationBadge',
         'institutionVerification',
-        'verifiedByInstitutionId'
+        'institutionId',
+        'institutionAffiliationStatus',
+        'institutionVerifiedAt',
+        'institutionVerifiedBy',
+        'verifiedByInstitutionId',
+        'assessedSkills',
+        'verifiedSkills',
+        'verifiedSkillEvidence',
+        'trustedSkillScores',
+        'verificationAudit'
       ]);
     }
 
-    // Verified institution affiliation helper using server/admin-controlled institutionId links
-    function isAffiliatedInstitution(studentData) {
+    function isCallerInstitutionIdMatch(instId) {
       return isInstitution()
-        && 'institutionId' in studentData
-        && studentData.institutionId is string
-        && studentData.institutionId != ''
+        && instId is string
+        && instId != ''
         && (
-          studentData.institutionId == request.auth.uid ||
+          instId == request.auth.uid ||
           ('institutionId' in request.auth.token
             && request.auth.token.institutionId is string
             && request.auth.token.institutionId != ''
-            && studentData.institutionId == request.auth.token.institutionId) ||
+            && instId == request.auth.token.institutionId) ||
           (exists(/databases/$(database)/documents/users/$(request.auth.uid))
             && 'institutionId' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
             && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.institutionId is string
             && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.institutionId != ''
-            && studentData.institutionId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.institutionId)
+            && instId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.institutionId) ||
+          (exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && 'organizationRecordId' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.organizationRecordId is string
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.organizationRecordId != ''
+            && instId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.organizationRecordId)
         );
+    }
+
+    function canManageInstitutionStaff() {
+      return isInstitution()
+        && !(
+          'staffRole' in request.auth.token
+          && request.auth.token.staffRole in ['VIEWER', 'READ_ONLY', 'MENTOR']
+        )
+        && !(
+          exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('staffRole', '') in ['VIEWER', 'READ_ONLY', 'MENTOR']
+        )
+        && !(
+          exists(/databases/$(database)/documents/institutionStaff/$(request.auth.uid))
+          && get(/databases/$(database)/documents/institutionStaff/$(request.auth.uid)).data.get('role', '') in ['VIEWER', 'READ_ONLY', 'MENTOR']
+        );
+    }
+
+    // Verified institution affiliation helper using server/admin-controlled institutionId links
+    // Fails closed if institutionAffiliationStatus is missing, UNVERIFIED, PENDING_VERIFICATION, REJECTED, or REVOKED
+    function isAffiliatedInstitution(studentData) {
+      return ('institutionId' in studentData)
+        && ('institutionAffiliationStatus' in studentData)
+        && studentData.institutionAffiliationStatus == 'VERIFIED'
+        && isCallerInstitutionIdMatch(studentData.institutionId);
     }
 
     function isAffiliatedInstitutionForStudent(studentId) {
@@ -77,6 +116,36 @@ service cloud.firestore {
         && studentId is string
         && exists(/databases/$(database)/documents/students/$(studentId))
         && isAffiliatedInstitution(get(/databases/$(database)/documents/students/$(studentId)).data);
+    }
+
+    function hasActiveRecruiterGrant(studentId, fileType) {
+      return isIndustry()
+        && studentId is string
+        && exists(/databases/$(database)/documents/storageAccessGrants/$(studentId + '_' + request.auth.uid))
+        && get(/databases/$(database)/documents/storageAccessGrants/$(studentId + '_' + request.auth.uid)).data.get('active', false) == true
+        && fileType in get(/databases/$(database)/documents/storageAccessGrants/$(studentId + '_' + request.auth.uid)).data.get('allowedFileTypes', []);
+    }
+
+    function hasRecruiterCertificateConsent(studentId) {
+      return studentId is string
+        && exists(/databases/$(database)/documents/students/$(studentId))
+        && (
+          get(/databases/$(database)/documents/students/$(studentId)).data.get('shareCertificatesWithRecruiters', false) == true
+          || ('sharingConsent' in get(/databases/$(database)/documents/students/$(studentId)).data
+              && get(/databases/$(database)/documents/students/$(studentId)).data.sharingConsent is map
+              && get(/databases/$(database)/documents/students/$(studentId)).data.sharingConsent.get('certificates', false) == true)
+        );
+    }
+
+    function hasRecruiterPortfolioConsent(studentId) {
+      return studentId is string
+        && exists(/databases/$(database)/documents/students/$(studentId))
+        && (
+          get(/databases/$(database)/documents/students/$(studentId)).data.get('sharePortfolioWithRecruiters', false) == true
+          || ('sharingConsent' in get(/databases/$(database)/documents/students/$(studentId)).data
+              && get(/databases/$(database)/documents/students/$(studentId)).data.sharingConsent is map
+              && get(/databases/$(database)/documents/students/$(studentId)).data.sharingConsent.get('portfolio', false) == true)
+        );
     }
 
     // --- 0. users collection (Authoritative Role Source) ---
@@ -114,7 +183,12 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/users/$(studentId)).data.approvalStatus == 'APPROVED'
         && !existsAfter(/databases/$(database)/documents/industries/$(studentId))
         && !existsAfter(/databases/$(database)/documents/institutions/$(studentId))
-        && (!request.resource.data.keys().hasAny(['isVerified', 'verified', 'verifiedStatus']) || request.resource.data.isVerified == false);
+        && (!('institutionId' in request.resource.data) || request.resource.data.institutionId == '')
+        && !request.resource.data.keys().hasAny([
+          'institutionAffiliationStatus', 'institutionVerifiedAt', 'institutionVerifiedBy',
+          'isVerified', 'verified', 'verifiedStatus', 'assessedSkills',
+          'verifiedSkills', 'verifiedSkillEvidence', 'trustedSkillScores', 'verificationAudit'
+        ]);
 
       allow update: if (isUser(studentId) && notModifyingAuthoritativeStudentFields())
                     || (isAffiliatedInstitution(resource.data)
@@ -183,11 +257,20 @@ service cloud.firestore {
         || isPlatformAdmin();
     }
 
-    // --- 4. assessments collection (Catalog) ---
-    // Students can read ONLY published assessments; drafts/archived restricted to institutions
+    // --- 4. assessments collection (Catalog + Answer Keys) ---
+    // Answer-bearing assessment documents are restricted strictly to owning institutions and Platform Admin.
+    // Students MUST fetch sanitized questions via getPublishedAssessmentsAuthoritative and submit via submitAssessmentAuthoritative.
     match /assessments/{assessmentId} {
-      allow read: if isAuthenticated() && (resource.data.status == 'PUBLISHED' || isInstitution());
-      allow write: if isInstitution();
+      allow read: if isPlatformAdmin()
+        || ('institutionId' in resource.data && isCallerInstitutionIdMatch(resource.data.institutionId));
+      allow create: if isPlatformAdmin()
+        || ('institutionId' in request.resource.data && isCallerInstitutionIdMatch(request.resource.data.institutionId));
+      allow update: if isPlatformAdmin()
+        || ('institutionId' in resource.data
+            && isCallerInstitutionIdMatch(resource.data.institutionId)
+            && (!('institutionId' in request.resource.data) || request.resource.data.institutionId == resource.data.institutionId));
+      allow delete: if isPlatformAdmin()
+        || ('institutionId' in resource.data && isCallerInstitutionIdMatch(resource.data.institutionId));
     }
 
     // --- 5. assessmentResults collection ---
@@ -195,30 +278,36 @@ service cloud.firestore {
     // Results are server-authoritative: clients CANNOT directly create, update or delete authoritative results
     match /assessmentResults/{resultId} {
       allow read: if (isAuthenticated() && resource.data.studentId == request.auth.uid)
-        || (isInstitution() && (resource.data.institutionId == request.auth.token.institutionId || !('institutionId' in resource.data)));
+        || isAffiliatedInstitutionForStudent(resource.data.studentId)
+        || isPlatformAdmin();
       allow create, update, delete: if false; // Server-authoritative Cloud Function submitAssessmentAuthoritative only
     }
 
     // --- 6. certifications collection ---
-    // Student cannot self-verify certifications; only affiliated institution performs verified accreditations
+    // Student reads/writes own certs; affiliated institution reads & verifies;
+    // approved recruiters read ONLY with active application grant or explicit certificate sharing consent
     match /certifications/{certId} {
       allow read: if (isAuthenticated() && resource.data.studentId == request.auth.uid)
         || isAffiliatedInstitutionForStudent(resource.data.studentId)
-        || isIndustry()
+        || hasActiveRecruiterGrant(resource.data.studentId, 'certificates')
+        || (isIndustry() && hasRecruiterCertificateConsent(resource.data.studentId))
         || isPlatformAdmin();
 
       allow create: if isAuthenticated()
         && request.resource.data.studentId == request.auth.uid
-        && (!('status' in request.resource.data) || request.resource.data.status != 'VERIFIED')
+        && (!('status' in request.resource.data) || request.resource.data.status in ['SELF_DECLARED', 'PENDING_VERIFICATION'])
         && (!('verified' in request.resource.data) || request.resource.data.verified == false)
-        && !('verifiedByInstitutionId' in request.resource.data);
+        && !request.resource.data.keys().hasAny(['verifiedByInstitutionId', 'verifiedByUid', 'verifiedAt', 'revokedBy', 'revokedAt']);
 
       allow update: if (isAffiliatedInstitutionForStudent(resource.data.studentId)
             && request.resource.data.studentId == resource.data.studentId)
         || (isAuthenticated()
             && resource.data.studentId == request.auth.uid
             && request.resource.data.studentId == resource.data.studentId
-            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'verified', 'verifiedByInstitutionId']))
+            && (!('status' in request.resource.data) || request.resource.data.status in ['SELF_DECLARED', 'PENDING_VERIFICATION'])
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'verified', 'verifiedByInstitutionId', 'verifiedByUid', 'verifiedAt', 'revokedBy', 'revokedAt', 'verificationNotes'
+            ]))
         || isPlatformAdmin();
 
       allow delete: if (isAuthenticated() && resource.data.studentId == request.auth.uid)
@@ -268,29 +357,54 @@ service cloud.firestore {
     }
 
     // --- 8. interviews collection ---
-    // Industry manages only interviews for its own opportunities
+    // Industry manages only interviews for its own opportunities; institutions read ONLY affiliated students
     match /interviews/{interviewId} {
       allow read: if (isAuthenticated() && resource.data.studentId == request.auth.uid)
         || (isIndustry() && resource.data.industryId == request.auth.uid)
-        || isInstitution();
+        || isAffiliatedInstitutionForStudent(resource.data.studentId)
+        || isPlatformAdmin();
 
-      allow create, update, delete: if isIndustry()
-        && (resource == null || resource.data.industryId == request.auth.uid)
-        && request.resource.data.industryId == request.auth.uid;
+      allow create: if isPlatformAdmin()
+        || (isIndustry()
+            && request.resource.data.industryId == request.auth.uid
+            && 'applicationId' in request.resource.data
+            && request.resource.data.applicationId is string
+            && exists(/databases/$(database)/documents/applications/$(request.resource.data.applicationId))
+            && get(/databases/$(database)/documents/applications/$(request.resource.data.applicationId)).data.industryId == request.auth.uid
+            && request.resource.data.studentId == get(/databases/$(database)/documents/applications/$(request.resource.data.applicationId)).data.studentId);
+
+      allow update: if isPlatformAdmin()
+        || (isIndustry()
+            && resource.data.industryId == request.auth.uid
+            && request.resource.data.industryId == resource.data.industryId
+            && request.resource.data.studentId == resource.data.studentId
+            && request.resource.data.applicationId == resource.data.applicationId);
+
+      allow delete: if isPlatformAdmin()
+        || (isIndustry() && resource.data.industryId == request.auth.uid);
     }
 
     // --- 9. learningResources collection ---
-    // Students can read active resources; institutions manage curriculum
+    // Students can read active resources; institution writes scoped by institutionId when present
     match /learningResources/{resourceId} {
-      allow read: if (isAuthenticated() && resource.data.isActive == true) || isInstitution();
-      allow write: if isInstitution();
+      allow read: if (isAuthenticated() && resource.data.isActive == true)
+        || isPlatformAdmin()
+        || (isInstitution() && (!('institutionId' in resource.data) || isCallerInstitutionIdMatch(resource.data.institutionId)));
+      allow create: if isPlatformAdmin()
+        || (isInstitution() && (!('institutionId' in request.resource.data) || isCallerInstitutionIdMatch(request.resource.data.institutionId)));
+      allow update, delete: if isPlatformAdmin()
+        || (isInstitution() && (!('institutionId' in resource.data) || isCallerInstitutionIdMatch(resource.data.institutionId)));
     }
 
     // --- 10. learningProgress collection ---
-    // Student reads/updates ONLY their own learning progress; cannot change studentId
+    // Student reads/updates ONLY their own learning progress; affiliated institutions read cohort progress
     match /learningProgress/{progressId} {
-      allow read: if (isAuthenticated() && resource.data.studentId == request.auth.uid)
-        || isInstitution();
+      allow read: if (isAuthenticated() && (
+          (resource == null && progressId.matches('^' + request.auth.uid + '_.*'))
+          || (resource != null && resource.data.studentId == request.auth.uid)
+        ))
+        || (resource != null && isAffiliatedInstitutionForStudent(resource.data.studentId))
+        || isPlatformAdmin();
       allow create: if isAuthenticated()
         && request.resource.data.studentId == request.auth.uid;
       allow update: if isAuthenticated()
@@ -346,14 +460,14 @@ service cloud.firestore {
     // Industry: access only explicitly associated collaborations
     // Unauthenticated / other roles: no access
     match /facultyCollaborations/{collabId} {
-      allow read: if (isInstitution() && (resource.data.institutionId == request.auth.token.institutionId || resource.data.institutionId == request.auth.uid))
+      allow read: if (isInstitution() && isCallerInstitutionIdMatch(resource.data.institutionId))
         || (isIndustry() && resource.data.industryId == request.auth.uid);
 
       allow create: if isInstitution()
-        && (request.resource.data.institutionId == request.auth.token.institutionId || request.resource.data.institutionId == request.auth.uid);
+        && isCallerInstitutionIdMatch(request.resource.data.institutionId);
 
       allow update, delete: if isInstitution()
-        && (resource.data.institutionId == request.auth.token.institutionId || resource.data.institutionId == request.auth.uid)
+        && isCallerInstitutionIdMatch(resource.data.institutionId)
         && (request.resource.data.institutionId == resource.data.institutionId);
     }
 
@@ -362,13 +476,34 @@ service cloud.firestore {
     // Students and Industry cannot modify official career targets.
     match /careerTargets/{targetId} {
       allow read: if isAuthenticated();
-      allow write: if isInstitution();
+      allow create: if isPlatformAdmin()
+        || ('institutionId' in request.resource.data && isCallerInstitutionIdMatch(request.resource.data.institutionId));
+      allow update, delete: if isPlatformAdmin()
+        || ('institutionId' in resource.data && isCallerInstitutionIdMatch(resource.data.institutionId));
     }
 
-    // Student Career Target Preferences: Student can read/write ONLY their own preferences.
+    // Student Career Target Preferences: Student or affiliated institution / admin only.
     match /studentCareerTargets/{studentId} {
-      allow read: if isUser(studentId) || isInstitution();
+      allow read: if isUser(studentId)
+        || isAffiliatedInstitutionForStudent(studentId)
+        || isPlatformAdmin();
       allow write: if isUser(studentId);
+    }
+
+    // --- 14b. learningPlans collection (Student Development Plans) ---
+    match /learningPlans/{planId} {
+      allow read: if (isAuthenticated() && (
+          (resource == null && planId.matches('^plan_' + request.auth.uid + '_.*'))
+          || (resource != null && resource.data.studentId == request.auth.uid)
+        ))
+        || (resource != null && isAffiliatedInstitutionForStudent(resource.data.studentId))
+        || isPlatformAdmin();
+      allow create: if isAuthenticated()
+        && request.resource.data.studentId == request.auth.uid;
+      allow update: if isAuthenticated()
+        && resource.data.studentId == request.auth.uid
+        && request.resource.data.studentId == resource.data.studentId;
+      allow delete: if isAuthenticated() && resource.data.studentId == request.auth.uid;
     }
 
     // --- 15. notifications collection ---
@@ -383,39 +518,64 @@ service cloud.firestore {
     }
 
     // --- 16. auditLogs collection ---
+    // Strictly Platform Admin read/write only; cross-institution audit trails must not leak to institutions.
     match /auditLogs/{logId} {
-      allow read: if isInstitution() || isPlatformAdmin();
+      allow read: if isPlatformAdmin();
       allow write: if isPlatformAdmin();
     }
 
     // --- 17. placements collection ---
-    // Student can read own placements, accept/decline offered placements
-    // Industry manages placements for its opportunities (offer, fulfill)
-    // Institution has aggregate read access
+    // Student: read own placement, update ONLY status/updatedAt from OFFERED -> ACCEPTED|DECLINED
+    // Industry: read own placements; direct client create requires verified SELECTED parent app and OFFERED status;
+    // status transitions are enforced (Industry cannot forge ACCEPTED/DECLINED or skip JOINED -> COMPLETED)
+    // Institution: read ONLY affiliated students' placements
     match /placements/{placementId} {
       allow read: if (isAuthenticated() && resource.data.studentId == request.auth.uid)
         || (isIndustry() && resource.data.industryId == request.auth.uid)
-        || isInstitution();
+        || isAffiliatedInstitutionForStudent(resource.data.studentId)
+        || isPlatformAdmin();
 
-      allow create: if isIndustry()
-        && request.resource.data.industryId == request.auth.uid;
+      allow create: if isPlatformAdmin()
+        || (isIndustry()
+            && request.resource.data.industryId == request.auth.uid
+            && request.resource.data.status == 'OFFERED'
+            && 'applicationId' in request.resource.data
+            && request.resource.data.applicationId is string
+            && exists(/databases/$(database)/documents/applications/$(request.resource.data.applicationId))
+            && get(/databases/$(database)/documents/applications/$(request.resource.data.applicationId)).data.industryId == request.auth.uid
+            && get(/databases/$(database)/documents/applications/$(request.resource.data.applicationId)).data.studentId == request.resource.data.studentId
+            && get(/databases/$(database)/documents/applications/$(request.resource.data.applicationId)).data.status == 'SELECTED');
 
       allow update: if (isIndustry() && resource.data.industryId == request.auth.uid
           && request.resource.data.studentId == resource.data.studentId
-          && request.resource.data.industryId == resource.data.industryId)
+          && request.resource.data.industryId == resource.data.industryId
+          && (!('opportunityId' in resource.data) || request.resource.data.opportunityId == resource.data.opportunityId)
+          && (!('applicationId' in resource.data) || request.resource.data.applicationId == resource.data.applicationId)
+          && (
+            request.resource.data.status == resource.data.status
+            || (resource.data.status == 'OFFERED' && request.resource.data.status == 'CANCELLED')
+            || (resource.data.status == 'ACCEPTED' && request.resource.data.status in ['JOINED', 'CANCELLED'])
+            || (resource.data.status == 'JOINED' && request.resource.data.status == 'COMPLETED')
+          ))
         || (isAuthenticated() && resource.data.studentId == request.auth.uid
-          && request.resource.data.studentId == resource.data.studentId
-          && request.resource.data.industryId == resource.data.industryId);
+          && resource.data.status == 'OFFERED'
+          && request.resource.data.status in ['ACCEPTED', 'DECLINED']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
+        || isPlatformAdmin();
 
       allow delete: if false;
     }
 
     // --- 18. projects collection (Canonical Student Projects) ---
-    // Students can read, create, update, delete their own projects.
-    // Public/recruiters can read projects.
-    // Students CANNOT self-verify projects (mutating verified, verifiedBy, verifiedAt restricted to institutions).
+    // Scoped to student owner, affiliated institution, authorized recruiter, admin, or authenticated public projects.
+    // Students CANNOT self-verify projects (mutating verified, verifiedBy, verifiedAt restricted to affiliated institutions).
     match /projects/{projectId} {
-      allow read: if true;
+      allow read: if (isAuthenticated() && resource.data.studentId == request.auth.uid)
+        || isAffiliatedInstitutionForStudent(resource.data.studentId)
+        || hasActiveRecruiterGrant(resource.data.studentId, 'portfolio')
+        || (isIndustry() && hasRecruiterPortfolioConsent(resource.data.studentId))
+        || isPlatformAdmin()
+        || (isAuthenticated() && resource.data.get('isPublic', false) == true);
       allow create: if isAuthenticated()
         && request.resource.data.studentId == request.auth.uid
         && (!request.resource.data.keys().hasAny(['verified', 'verifiedBy', 'verifiedAt']) || request.resource.data.verified == false);
@@ -423,7 +583,10 @@ service cloud.firestore {
           && resource.data.studentId == request.auth.uid
           && request.resource.data.studentId == resource.data.studentId
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['verified', 'verifiedBy', 'verifiedAt']))
-        || isInstitution();
+        || (isAffiliatedInstitutionForStudent(resource.data.studentId)
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verified', 'verifiedBy', 'verifiedAt', 'updatedAt']))
+        || isPlatformAdmin();
       allow delete: if isAuthenticated() && resource.data.studentId == request.auth.uid;
     }
 
@@ -433,10 +596,16 @@ service cloud.firestore {
     match /conversations/{conversationId} {
       allow read: if isAuthenticated() && request.auth.uid in resource.data.participantIds;
 
-      // Allow participant to update ONLY their own readState field
+      // Allow participant to update ONLY their own readState key
       allow update: if isAuthenticated()
         && request.auth.uid in resource.data.participantIds
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readState'])
+        && request.resource.data.readState is map
+        && (
+          !('readState' in resource.data)
+          || !(resource.data.readState is map)
+          || request.resource.data.readState.diff(resource.data.readState).affectedKeys().hasOnly([request.auth.uid])
+        )
         && request.resource.data.participantIds == resource.data.participantIds
         && request.resource.data.type == resource.data.type
         && request.resource.data.relationshipId == resource.data.relationshipId
@@ -454,11 +623,16 @@ service cloud.firestore {
     }
 
     // --- 20. moderationReports collection (Phase 21) ---
-    // Only platform admins and institutions can read moderation reports
-    // Writes are server-authoritative
+    // Strictly Platform Admin read only; writes are server-authoritative.
     match /moderationReports/{reportId} {
-      allow read: if isInstitution() || isPlatformAdmin();
+      allow read: if isPlatformAdmin();
       allow write: if false; // Server-authoritative Cloud Function only
+    }
+
+    // --- 20b. storageAccessGrants collection ---
+    // Server-authoritative grants evaluated by Storage and Firestore security rules.
+    match /storageAccessGrants/{grantId} {
+      allow read, write: if false;
     }
 
     // --- 21. institutionDirectory collection (Master Directory Projection) ---
@@ -477,9 +651,18 @@ service cloud.firestore {
 
     // --- 22. institutionRequests collection (Student Institution Review Queue) ---
     match /institutionRequests/{requestId} {
-      allow read: if isAuthenticated();
+      allow read: if isPlatformAdmin()
+        || (isAuthenticated() && resource.data.requestedByUid == request.auth.uid);
       allow create: if isAuthenticated() && request.resource.data.requestedByUid == request.auth.uid;
       allow update, delete: if isPlatformAdmin();
+    }
+
+    // --- 22b. affiliationRequests collection (Verified Student-Institution Affiliation Queue) ---
+    match /affiliationRequests/{requestId} {
+      allow read: if isPlatformAdmin()
+        || (isAuthenticated() && resource.data.studentId == request.auth.uid)
+        || (isInstitution() && isCallerInstitutionIdMatch(resource.data.institutionId));
+      allow create, update, delete: if false; // Server-authoritative Cloud Function only
     }
 
     // --- 23. announcements collection (Platform & Institution Announcements) ---
@@ -495,28 +678,30 @@ service cloud.firestore {
         && request.resource.data.authorUid == request.auth.uid
         && request.resource.data.targetAudience in ['STUDENTS', 'ALL', 'ALL_STUDENTS']
         && ('institutionId' in request.resource.data)
+        && isCallerInstitutionIdMatch(request.resource.data.institutionId)
       );
       allow update, delete: if isPlatformAdmin() || (
-        isInstitution() && resource.data.authorUid == request.auth.uid
+        isInstitution()
+        && resource.data.authorUid == request.auth.uid
+        && (!('institutionId' in resource.data) || isCallerInstitutionIdMatch(resource.data.institutionId))
       );
     }
 
     // --- 23b. institutionStaff collection ---
     match /institutionStaff/{staffId} {
-      allow read: if isPlatformAdmin() || (
-        isInstitution() && (
-          resource.data.institutionId == request.auth.uid ||
-          ('institutionId' in request.auth.token && resource.data.institutionId == request.auth.token.institutionId) ||
-          (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && resource.data.institutionId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.institutionId)
-        )
-      );
-      allow create, update, delete: if isPlatformAdmin() || (
-        isInstitution() && (
-          request.resource.data.institutionId == request.auth.uid ||
-          ('institutionId' in request.auth.token && request.resource.data.institutionId == request.auth.token.institutionId) ||
-          (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && request.resource.data.institutionId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.institutionId)
-        )
-      );
+      allow read: if isPlatformAdmin()
+        || isCallerInstitutionIdMatch(resource.data.institutionId)
+        || isUser(staffId);
+      allow create: if isPlatformAdmin()
+        || (canManageInstitutionStaff()
+            && isCallerInstitutionIdMatch(request.resource.data.institutionId));
+      allow update: if isPlatformAdmin()
+        || (canManageInstitutionStaff()
+            && isCallerInstitutionIdMatch(resource.data.institutionId)
+            && request.resource.data.institutionId == resource.data.institutionId);
+      allow delete: if isPlatformAdmin()
+        || (canManageInstitutionStaff()
+            && isCallerInstitutionIdMatch(resource.data.institutionId));
     }
 
     // --- 24. masterData collection (Taxonomies and Platform Config) ---

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { PublicPassport, PassportSkill } from '../../types/passport';
 import { PassportService } from '../../services/passportService';
+import { sanitizeExternalUrl } from '../../lib/urlSafety';
 
 interface PublicPassportViewProps {
  studentId: string;
@@ -407,11 +408,11 @@ export const PublicPassportView: React.FC<PublicPassportViewProps> = ({
 
  <div className="mt-4 pt-3 border-t border-emerald-100/60 flex items-center justify-between text-2xs text-[#52627A]">
  <span>Issued: {c.issueDate || 'Document Verified'}</span>
- {c.credentialUrl && (
+ {sanitizeExternalUrl(c.credentialUrl) && (
  <a
- href={c.credentialUrl}
+ href={sanitizeExternalUrl(c.credentialUrl)!}
  target="_blank"
- rel="noreferrer"
+ rel="noopener noreferrer"
  className="text-emerald-700 hover:underline flex items-center gap-1 font-semibold"
  >
  Verify Credential <ExternalLink className="w-3 h-3" />
@@ -473,21 +474,21 @@ export const PublicPassportView: React.FC<PublicPassportViewProps> = ({
  </div>
 
  <div className="mt-4 pt-3 border-t border-[#DBE8F7] flex items-center justify-between text-xs">
- {proj.githubUrl && (
+ {sanitizeExternalUrl(proj.githubUrl) && (
  <a
- href={proj.githubUrl}
+ href={sanitizeExternalUrl(proj.githubUrl)!}
  target="_blank"
- rel="noreferrer"
+ rel="noopener noreferrer"
  className="text-[#15243D] hover:text-[#15243D] flex items-center gap-1 font-semibold"
  >
  GitHub Repo <ExternalLink className="w-3 h-3 text-[#52627A]" />
  </a>
  )}
- {proj.liveUrl && (
+ {sanitizeExternalUrl(proj.liveUrl) && (
  <a
- href={proj.liveUrl}
+ href={sanitizeExternalUrl(proj.liveUrl)!}
  target="_blank"
- rel="noreferrer"
+ rel="noopener noreferrer"
  className="text-emerald-600 hover:text-emerald-700 flex items-center gap-1 font-semibold"
  >
  Live Demo <ExternalLink className="w-3 h-3" />

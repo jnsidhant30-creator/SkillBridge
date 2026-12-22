@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Compass,
   Search,
@@ -24,7 +24,10 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { CareerService } from '../../services/careerService';
-import { CareerTarget, CareerAnalysisResult } from '../../types/career';
+import { LearningService } from '../../services/learningService';
+import { FirestoreDataService } from '../../lib/firestoreService';
+import { CareerTarget, CareerAnalysisResult, StudentCareerPreference } from '../../types/career';
+import { LearningResource } from '../../types/learning';
 import { Student } from '../../types/user';
 import { Opportunity } from '../../types/opportunity';
 
@@ -39,28 +42,51 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
   onNavigateToOpportunity,
   onNavigateToLearning,
 }) => {
-  // Available career targets
-  const allTargets = useMemo(() => CareerService.getActiveCareerTargets(), []);
-
-  // Student saved preferences (supports multiple exploration targets)
-  const [preferences, setPreferences] = useState(() =>
-    CareerService.getStudentPreferences(student.uid, {
-      authUid: student.uid,
-      role: 'STUDENT',
-    })
-  );
-
-  // Active selected target for in-depth inspection
-  const [selectedTargetId, setSelectedTargetId] = useState<string>(() => {
-    if (preferences.selectedTargetIds.length > 0) {
-      return preferences.selectedTargetIds[0];
-    }
-    return allTargets[0]?.id || '';
+  const [allTargets, setAllTargets] = useState<CareerTarget[]>([]);
+  const [learningResources, setLearningResources] = useState<LearningResource[]>([]);
+  const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
+  const [preferences, setPreferences] = useState<StudentCareerPreference>({
+    studentId: student.uid,
+    selectedTargetIds: [],
+    updatedAt: new Date().toISOString(),
   });
-
+  const [selectedTargetId, setSelectedTargetId] = useState<string>('');
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTrack, setFilterTrack] = useState<'ALL' | 'EXPLORING'>('ALL');
   const [isComparing, setIsComparing] = useState(false);
+
+  const loadCareerData = async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const [targets, prefs, resources, opps] = await Promise.all([
+        CareerService.fetchActiveCareerTargets(),
+        CareerService.fetchStudentPreferences(student.uid, {
+          authUid: student.uid,
+          role: 'STUDENT',
+        }),
+        LearningService.fetchActiveLearningResources().catch(() => []),
+        FirestoreDataService.getPublishedOpportunities(100).catch(() => []),
+      ]);
+      setAllTargets(targets);
+      setPreferences(prefs);
+      setLearningResources(resources);
+      setOpportunities(opps);
+      setSelectedTargetId((prev) => prev || prefs.selectedTargetIds[0] || targets[0]?.id || '');
+    } catch (err: any) {
+      setLoadError(err?.message || 'Unable to load career targets and preferences.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (student?.uid) {
+      loadCareerData();
+    }
+  }, [student?.uid]);
 
   // Filtered targets list
   const filteredTargets = useMemo(() => {
@@ -88,8 +114,13 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
   // Career fit analysis result (calculated deterministically on demand)
   const analysis: CareerAnalysisResult | null = useMemo(() => {
     if (!currentTarget) return null;
-    return CareerService.analyzeCareerFit(student, currentTarget);
-  }, [student, currentTarget]);
+    return CareerService.analyzeCareerFit(
+      student,
+      currentTarget,
+      learningResources,
+      opportunities
+    );
+  }, [student, currentTarget, learningResources, opportunities]);
 
   // Comparison analyses if comparing
   const comparisonAnalyses = useMemo(() => {
@@ -97,16 +128,23 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
     return preferences.selectedTargetIds
       .map((id) => allTargets.find((t) => t.id === id))
       .filter((t): t is CareerTarget => Boolean(t))
-      .map((target) => CareerService.analyzeCareerFit(student, target));
-  }, [isComparing, preferences.selectedTargetIds, allTargets, student]);
+      .map((target) =>
+        CareerService.analyzeCareerFit(student, target, learningResources, opportunities)
+      );
+  }, [isComparing, preferences.selectedTargetIds, allTargets, student, learningResources, opportunities]);
 
   // Handle toggling career target selection preference
   const handleTogglePreference = async (targetId: string) => {
-    const updated = await CareerService.toggleCareerTargetPreference(student.uid, targetId, {
-      authUid: student.uid,
-      role: 'STUDENT',
-    });
-    setPreferences(updated);
+    try {
+      setLoadError(null);
+      const updated = await CareerService.toggleCareerTargetPreference(student.uid, targetId, {
+        authUid: student.uid,
+        role: 'STUDENT',
+      });
+      setPreferences(updated);
+    } catch (err: any) {
+      setLoadError(err?.message || 'Unable to save career preference.');
+    }
   };
 
   // Chart data: Required Skill Score vs Student Current Score
@@ -123,6 +161,19 @@ export const StudentCareerDashboard: React.FC<StudentCareerDashboardProps> = ({
 
   return (
     <div className="space-y-4 pb-6" id="student-career-dashboard">
+      {loadError && (
+        <div role="alert" className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between gap-2">
+          <span>{loadError}</span>
+          <button type="button" onClick={loadCareerData} className="px-2.5 py-1 bg-[#1457D9] text-white rounded font-semibold cursor-pointer">
+            Retry
+          </button>
+        </div>
+      )}
+      {isLoading && (
+        <div className="p-4 rounded-lg bg-white border border-[#DBE8F7] text-xs text-[#52627A]">
+          Loading career target pathways...
+        </div>
+      )}
       {/* 1. Header / Context Card */}
       <div className="bg-white text-[#15243D] rounded-lg p-5 border border-[#DBE8F7] shadow-2xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">

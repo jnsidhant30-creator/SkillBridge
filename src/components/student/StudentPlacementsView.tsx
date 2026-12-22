@@ -1,19 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
  Award,
  Calendar,
  CheckCircle2,
  Clock,
  ExternalLink,
- FileText,
  MapPin,
+ RefreshCw,
  Video,
- XCircle,
 } from 'lucide-react';
 import { Placement, Interview } from '../../types/placement';
 import { PlacementService } from '../../services/placementService';
 import { InterviewService } from '../../services/interviewService';
 import { Student } from '../../types/user';
+import { sanitizeExternalUrl } from '../../lib/urlSafety';
 
 interface StudentPlacementsViewProps {
  student: Student;
@@ -25,21 +25,45 @@ export const StudentPlacementsView: React.FC<StudentPlacementsViewProps> = ({
  onNavigateToOpportunities,
 }) => {
  const [activeTab, setActiveTab] = useState<'PLACEMENTS' | 'INTERVIEWS'>('PLACEMENTS');
+ const [placements, setPlacements] = useState<Placement[]>([]);
+ const [interviews, setInterviews] = useState<Interview[]>([]);
+ const [loading, setLoading] = useState(true);
+ const [loadError, setLoadError] = useState<string | null>(null);
  const [feedbackMsg, setFeedbackMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(
  null
  );
 
- // Real-time data from local & persistent storage
- const placements = PlacementService.getStudentPlacements(student.uid);
- const interviews = InterviewService.getStudentInterviews(student.uid);
+ const loadData = async () => {
+   setLoading(true);
+   setLoadError(null);
+   try {
+     const [plcList, intList] = await Promise.all([
+       PlacementService.fetchStudentPlacements(student.uid),
+       InterviewService.fetchStudentInterviews(student.uid),
+     ]);
+     setPlacements(plcList);
+     setInterviews(intList);
+   } catch (err: any) {
+     setLoadError(err?.message || 'Unable to load placements and interviews.');
+   } finally {
+     setLoading(false);
+   }
+ };
 
- const handleRespondOffer = (placementId: string, response: 'ACCEPTED' | 'DECLINED') => {
+ useEffect(() => {
+   if (student?.uid) {
+     loadData();
+   }
+ }, [student?.uid]);
+
+ const handleRespondOffer = async (placementId: string, response: 'ACCEPTED' | 'DECLINED') => {
  try {
- PlacementService.respondToOffer(placementId, response, student.uid, 'STUDENT');
+ await PlacementService.respondToOfferAsync(placementId, response, student.uid, 'STUDENT');
  setFeedbackMsg({
  text: `Offer successfully marked as ${response}.`,
  type: 'success',
  });
+ await loadData();
  setTimeout(() => setFeedbackMsg(null), 4000);
  } catch (err: any) {
  setFeedbackMsg({
@@ -119,8 +143,22 @@ export const StudentPlacementsView: React.FC<StudentPlacementsViewProps> = ({
  </div>
  </div>
 
+ {loadError && (
+   <div role="alert" className="mt-4 p-3 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 text-xs flex items-center justify-between gap-2">
+     <span>{loadError}</span>
+     <button type="button" onClick={loadData} className="px-2.5 py-1 bg-[#1457D9] text-white rounded font-semibold cursor-pointer">
+       Retry
+     </button>
+   </div>
+ )}
+ {loading && (
+   <div className="mt-4 p-4 rounded-lg bg-[#F8FBFE] border border-[#DBE8F7] text-xs text-[#52627A] flex items-center gap-2">
+     <RefreshCw className="w-4 h-4 animate-spin text-[#1457D9]" />
+     <span>Loading authoritative interview and placement records...</span>
+   </div>
+ )}
  {/* TAB 1: PLACEMENT OFFERS */}
- {activeTab === 'PLACEMENTS' && (
+ {activeTab === 'PLACEMENTS' && !loading && (
  <div className="space-y-4">
  {placements.length === 0 ? (
  <div className="bg-white rounded-lg border border-[#DBE8F7] p-8 text-center space-y-3">
@@ -234,7 +272,7 @@ export const StudentPlacementsView: React.FC<StudentPlacementsViewProps> = ({
  )}
 
  {/* TAB 2: SCHEDULED INTERVIEWS */}
- {activeTab === 'INTERVIEWS' && (
+ {activeTab === 'INTERVIEWS' && !loading && (
  <div className="space-y-4">
  {interviews.length === 0 ? (
  <div className="bg-white rounded-lg border border-[#DBE8F7] p-8 text-center space-y-3">
@@ -296,10 +334,10 @@ export const StudentPlacementsView: React.FC<StudentPlacementsViewProps> = ({
  </div>
  </div>
 
- {intv.meetingUrl && (
+ {sanitizeExternalUrl(intv.meetingUrl) && (
  <div className="pt-2 flex justify-end">
  <a
- href={intv.meetingUrl}
+ href={sanitizeExternalUrl(intv.meetingUrl)!}
  target="_blank"
  rel="noopener noreferrer"
  className="px-3 py-1.5 rounded-lg bg-[#1457D9] hover:bg-[#1048B8] text-white font-semibold text-xs transition-colors shadow-xs flex items-center space-x-1.5"

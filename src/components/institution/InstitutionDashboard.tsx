@@ -29,6 +29,12 @@ import {
 } from 'lucide-react';
 import { InstitutionAnalyticsService } from '../../services/institutionAnalyticsService';
 import { AnalyticsService } from '../../services/analyticsService';
+import { AffiliationRequestRecord, AffiliationService } from '../../services/affiliationService';
+import { CertificationService } from '../../services/certificationService';
+import { Certification } from '../../types/certification';
+import { useFirebaseAuth } from '../../context/AuthContext';
+import { isUnitTestFixtureMode } from '../../lib/runtimeMode';
+import { UserRole } from '../../types/user';
 import { InstitutionAnalyticsPayload } from '../../types/institutionAnalytics';
 import { ReportMetadata, TimeRangeFilter, InstitutionFilterOptions } from '../../types/analytics';
 import { Student } from '../../types/user';
@@ -96,6 +102,11 @@ export const InstitutionDashboard: React.FC<InstitutionDashboardProps> = ({
  initialSection = 'overview',
  onNavigateTab,
 }) => {
+ const { customRole, currentUser } = useFirebaseAuth();
+  const effectiveRole: UserRole =
+    customRole && ['INSTITUTION', 'ADMIN', 'STUDENT', 'INDUSTRY'].includes(customRole)
+      ? (customRole as UserRole)
+      : 'INSTITUTION';
  const [activeSection, setActiveSection] = useState<SectionKey>(
  (initialSection as SectionKey) || 'overview'
  );
@@ -115,6 +126,79 @@ export const InstitutionDashboard: React.FC<InstitutionDashboardProps> = ({
  const [selectedReportType, setSelectedReportType] = useState<'SKILL_GAP' | 'INDUSTRY_DEMAND' | 'INTERNSHIP' | 'PLACEMENT'>('SKILL_GAP');
  const [previewReport, setPreviewReport] = useState<ReportMetadata | null>(null);
 
+ // Authoritative Affiliation & Credential Verification Queues (Stage 9)
+ const [affiliationRequests, setAffiliationRequests] = useState<AffiliationRequestRecord[]>([]);
+ const [cohortCertifications, setCohortCertifications] = useState<(Certification & { studentName?: string })[]>([]);
+ const [verificationLoading, setVerificationLoading] = useState<boolean>(false);
+ const [verificationError, setVerificationError] = useState<string | null>(null);
+ const [verificationBusyId, setVerificationBusyId] = useState<string | null>(null);
+
+ const resolvedInstitutionId = analytics?.institutionId || currentUser?.uid || '';
+
+ const loadVerificationQueues = async () => {
+  if (!resolvedInstitutionId || isUnitTestFixtureMode()) return;
+  setVerificationLoading(true);
+  setVerificationError(null);
+  try {
+   const [affReqs, certs] = await Promise.all([
+    AffiliationService.fetchInstitutionRequests(resolvedInstitutionId),
+    CertificationService.fetchInstitutionCohortCertifications(resolvedInstitutionId),
+   ]);
+   setAffiliationRequests(affReqs);
+   setCohortCertifications(certs);
+  } catch (err: any) {
+   setVerificationError(err?.message || 'Unable to load verification queues.');
+  } finally {
+   setVerificationLoading(false);
+  }
+ };
+
+ useEffect(() => {
+  if (activeSection === 'certifications') {
+   loadVerificationQueues();
+  }
+ }, [activeSection, resolvedInstitutionId]);
+
+ const handleReviewAffiliation = async (
+  req: AffiliationRequestRecord,
+  decision: 'VERIFIED' | 'REJECTED' | 'REVOKED'
+ ) => {
+  setVerificationBusyId(req.id);
+  setVerificationError(null);
+  try {
+   await AffiliationService.reviewAffiliationRequest({
+    studentUid: req.studentId,
+    institutionId: req.institutionId,
+    decision,
+   });
+   await Promise.all([loadVerificationQueues(), fetchAnalytics()]);
+  } catch (err: any) {
+   setVerificationError(err?.message || 'Affiliation review failed.');
+  } finally {
+   setVerificationBusyId(null);
+  }
+ };
+
+ const handleReviewCertification = async (
+  cert: Certification & { studentName?: string },
+  decision: 'VERIFIED' | 'REJECTED' | 'REVOKED'
+ ) => {
+  setVerificationBusyId(cert.id);
+  setVerificationError(null);
+  try {
+   await CertificationService.reviewCertificationAuthoritative(
+    cert.studentId,
+    cert.id,
+    decision
+   );
+   await Promise.all([loadVerificationQueues(), fetchAnalytics()]);
+  } catch (err: any) {
+   setVerificationError(err?.message || 'Certification review failed.');
+  } finally {
+   setVerificationBusyId(null);
+  }
+ };
+
  const fetchAnalytics = async () => {
  setIsLoading(true);
  setError(null);
@@ -124,7 +208,7 @@ export const InstitutionDashboard: React.FC<InstitutionDashboardProps> = ({
  department: deptFilter,
  timeRange: timeRangeFilter,
  };
- const data = await InstitutionAnalyticsService.getInstitutionAnalytics('INSTITUTION', undefined, filters);
+ const data = await InstitutionAnalyticsService.getInstitutionAnalytics(effectiveRole, undefined, filters);
  setAnalytics(data);
  } catch (err: any) {
  console.error('Failed to load institution analytics:', err);
@@ -149,7 +233,7 @@ export const InstitutionDashboard: React.FC<InstitutionDashboardProps> = ({
  department: deptFilter,
  timeRange: timeRangeFilter,
  };
- const report = await InstitutionAnalyticsService.generateReport(type, filters, undefined, 'INSTITUTION');
+ const report = await InstitutionAnalyticsService.generateReport(type, filters, undefined, effectiveRole);
  setPreviewReport(report);
  setShowReportModal(true);
  };
@@ -212,6 +296,7 @@ export const InstitutionDashboard: React.FC<InstitutionDashboardProps> = ({
     (overview as any)?.totalAcceptedPlacements ??
     0;
   const joinedPlacementsCount =
+    (analytics as any)?.placements?.joinedPlacements ??
     (analytics as any)?.placements?.joined ??
     (overview as any)?.totalJoinedPlacements ??
     0;
@@ -1537,6 +1622,188 @@ export const InstitutionDashboard: React.FC<InstitutionDashboardProps> = ({
  <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-lg text-xs text-blue-800">
  <strong>Verification Standard:</strong> Self-declared student certificates are segregated and never counted as formally verified credentials until accredited by authorized institutional faculty.
  </div>
+ </div>
+
+ {/* AFFILIATION VERIFICATION QUEUE & AUDIT HISTORY */}
+ <div className="bg-white p-4 rounded-lg border border-[#DBE8F7] shadow-sm space-y-3">
+ <div className="flex flex-wrap items-center justify-between gap-2">
+ <div>
+ <h3 className="text-sm font-bold text-[#15243D] flex items-center gap-1.5">
+ <ShieldCheck className="w-4 h-4 text-[#1457D9]" />
+ <span>Student Institutional Affiliation Queue & Audit History</span>
+ </h3>
+ <p className="text-xs text-[#52627A]">
+ Verify or revoke student enrollment claims before granting institutional record visibility.
+ </p>
+ </div>
+ <button
+ type="button"
+ onClick={loadVerificationQueues}
+ disabled={verificationLoading}
+ className="px-2.5 py-1 rounded-md border border-[#DBE8F7] bg-[#F8FBFE] text-xs font-semibold text-[#15243D] hover:bg-[#EAF4FF]"
+ >
+ {verificationLoading ? 'Refreshing...' : 'Refresh Queue'}
+ </button>
+ </div>
+
+ {verificationError && (
+ <div className="p-2.5 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
+ {verificationError}
+ </div>
+ )}
+
+ {affiliationRequests.length === 0 ? (
+ <p className="text-xs text-[#52627A] py-2">
+ No student affiliation verification requests found for your institution yet.
+ </p>
+ ) : (
+ <div className="divide-y divide-[#EAF1FA]">
+ {affiliationRequests.map((req) => {
+ const busy = verificationBusyId === req.id;
+ return (
+ <div key={req.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+ <div className="text-xs space-y-0.5">
+ <div className="flex items-center gap-2 flex-wrap">
+ <span className="font-bold text-[#15243D]">{req.studentName}</span>
+ <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+ req.status === 'VERIFIED'
+ ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+ : req.status === 'PENDING'
+ ? 'bg-amber-50 text-amber-700 border-amber-200'
+ : 'bg-rose-50 text-rose-700 border-rose-200'
+ }`}>
+ {req.status}
+ </span>
+ {req.registrationNumber && (
+ <span className="text-[#52627A]">Reg: {req.registrationNumber}</span>
+ )}
+ {req.department && <span className="text-[#52627A]">• {req.department}</span>}
+ </div>
+ <p className="text-[11px] text-[#52627A]">
+ {req.studentEmail || req.studentId}
+ {req.updatedAt ? ` • Updated ${new Date(req.updatedAt).toLocaleDateString()}` : ''}
+ {req.reviewNotes ? ` • ${req.reviewNotes}` : ''}
+ </p>
+ </div>
+ <div className="flex items-center gap-1.5">
+ {req.status !== 'VERIFIED' && (
+ <button
+ type="button"
+ disabled={busy}
+ onClick={() => handleReviewAffiliation(req, 'VERIFIED')}
+ className="px-2.5 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-700 disabled:opacity-50"
+ >
+ Verify
+ </button>
+ )}
+ {req.status === 'PENDING' && (
+ <button
+ type="button"
+ disabled={busy}
+ onClick={() => handleReviewAffiliation(req, 'REJECTED')}
+ className="px-2.5 py-1 rounded bg-rose-600 text-white text-[11px] font-semibold hover:bg-rose-700 disabled:opacity-50"
+ >
+ Reject
+ </button>
+ )}
+ {req.status === 'VERIFIED' && (
+ <button
+ type="button"
+ disabled={busy}
+ onClick={() => handleReviewAffiliation(req, 'REVOKED')}
+ className="px-2.5 py-1 rounded bg-amber-600 text-white text-[11px] font-semibold hover:bg-amber-700 disabled:opacity-50"
+ >
+ Revoke
+ </button>
+ )}
+ </div>
+ </div>
+ );
+ })}
+ </div>
+ )}
+ </div>
+
+ {/* STUDENT CREDENTIAL VERIFICATION QUEUE */}
+ <div className="bg-white p-4 rounded-lg border border-[#DBE8F7] shadow-sm space-y-3">
+ <div>
+ <h3 className="text-sm font-bold text-[#15243D] flex items-center gap-1.5">
+ <Award className="w-4 h-4 text-[#1457D9]" />
+ <span>Cohort Credential Verification Queue</span>
+ </h3>
+ <p className="text-xs text-[#52627A]">
+ Authoritatively verify or revoke certificates submitted by verified affiliated students.
+ </p>
+ </div>
+
+ {cohortCertifications.length === 0 ? (
+ <p className="text-xs text-[#52627A] py-2">
+ No cohort certifications submitted for review yet.
+ </p>
+ ) : (
+ <div className="divide-y divide-[#EAF1FA]">
+ {cohortCertifications.map((cert) => {
+ const busy = verificationBusyId === cert.id;
+ return (
+ <div key={cert.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+ <div className="text-xs space-y-0.5">
+ <div className="flex items-center gap-2 flex-wrap">
+ <span className="font-bold text-[#15243D]">{cert.name}</span>
+ <span className="text-[#52627A]">• {cert.issuingOrganization}</span>
+ <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+ cert.status === 'VERIFIED'
+ ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+ : cert.status === 'PENDING_VERIFICATION'
+ ? 'bg-amber-50 text-amber-700 border-amber-200'
+ : cert.status === 'SELF_DECLARED'
+ ? 'bg-blue-50 text-blue-700 border-blue-200'
+ : 'bg-rose-50 text-rose-700 border-rose-200'
+ }`}>
+ {cert.status}
+ </span>
+ </div>
+ <p className="text-[11px] text-[#52627A]">
+ Student: {cert.studentName || cert.studentId}
+ {cert.verificationNotes ? ` • ${cert.verificationNotes}` : ''}
+ </p>
+ </div>
+ <div className="flex items-center gap-1.5">
+ {cert.status !== 'VERIFIED' && (
+ <button
+ type="button"
+ disabled={busy}
+ onClick={() => handleReviewCertification(cert, 'VERIFIED')}
+ className="px-2.5 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-700 disabled:opacity-50"
+ >
+ Verify
+ </button>
+ )}
+ {(cert.status === 'PENDING_VERIFICATION' || cert.status === 'SELF_DECLARED') && (
+ <button
+ type="button"
+ disabled={busy}
+ onClick={() => handleReviewCertification(cert, 'REJECTED')}
+ className="px-2.5 py-1 rounded bg-rose-600 text-white text-[11px] font-semibold hover:bg-rose-700 disabled:opacity-50"
+ >
+ Reject
+ </button>
+ )}
+ {cert.status === 'VERIFIED' && (
+ <button
+ type="button"
+ disabled={busy}
+ onClick={() => handleReviewCertification(cert, 'REVOKED')}
+ className="px-2.5 py-1 rounded bg-amber-600 text-white text-[11px] font-semibold hover:bg-amber-700 disabled:opacity-50"
+ >
+ Revoke
+ </button>
+ )}
+ </div>
+ </div>
+ );
+ })}
+ </div>
+ )}
  </div>
  </div>
  )}

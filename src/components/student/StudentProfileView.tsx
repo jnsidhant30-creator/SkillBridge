@@ -24,6 +24,7 @@ import { AssessmentService } from '../../services/assessmentService';
 import { AssessmentResult } from '../../types/assessment';
 import { Skill, Student } from '../../types/user';
 import { useFirebaseAuth } from '../../context/AuthContext';
+import { AffiliationService } from '../../services/affiliationService';
 import { searchInstitutions as searchInstitutionsService, preloadInstitutionIndex } from '../../services/institutionSearchService';
 import { deduplicateInstitutionSuggestions, resolveCanonicalInstitutionId } from '../../utils/institutionDeduplication';
 
@@ -45,10 +46,48 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
 
  const [formData, setFormData] = useState<Student>({ ...student });
  const [isLoading, setIsLoading] = useState(false);
+ const [isRequestingAffiliation, setIsRequestingAffiliation] = useState(false);
+ const [affiliationFeedback, setAffiliationFeedback] = useState<string | null>(null);
+ const [affiliationError, setAffiliationError] = useState<string | null>(null);
 
  useEffect(() => {
  setFormData({ ...student });
  }, [student.uid, student.updatedAt]);
+
+ const handleRequestAffiliationVerification = async () => {
+  const targetInstId = (formData.declaredInstitutionId || '').trim();
+  if (!targetInstId) {
+   setAffiliationError('Please select a registered institution from the directory dropdown before requesting verification.');
+   return;
+  }
+  setIsRequestingAffiliation(true);
+  setAffiliationError(null);
+  setAffiliationFeedback(null);
+  try {
+   const res = await AffiliationService.submitAffiliationRequest({
+    institutionId: targetInstId,
+    institutionName: formData.declaredInstitutionName || formData.institutionName,
+    registrationNumber: formData.registrationNumber,
+    department: formData.department,
+   });
+   const nextStatus = res.alreadyVerified ? 'VERIFIED' : 'PENDING_VERIFICATION';
+   const updatedStudent: Student = {
+    ...formData,
+    institutionAffiliationStatus: nextStatus as any,
+   };
+   setFormData(updatedStudent);
+   onProfileUpdated(updatedStudent);
+   setAffiliationFeedback(
+    res.alreadyVerified
+     ? 'Your institutional affiliation is already verified.'
+     : 'Affiliation verification request submitted to the institution coordinator.'
+   );
+  } catch (err: any) {
+   setAffiliationError(err?.message || 'Unable to submit affiliation verification request.');
+  } finally {
+   setIsRequestingAffiliation(false);
+  }
+ };
  const [institutionSuggestions, setInstitutionSuggestions] = useState<any[]>([]);
  const [isSearchingInstitutions, setIsSearchingInstitutions] = useState(false);
  const [showInstitutionSuggestions, setShowInstitutionSuggestions] = useState(false);
@@ -93,7 +132,7 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
 
  const handleInstitutionChange = (e: React.ChangeEvent<HTMLInputElement>) => {
  const value = e.target.value;
- setFormData(prev => ({ ...prev, institutionName: value, institutionId: '' }));
+ setFormData(prev => ({ ...prev, institutionName: value, declaredInstitutionName: value, declaredInstitutionId: '' }));
  setShowInstitutionSuggestions(true);
  setHighlightedIndex(-1);
  // Debounce: wait 200ms after the last keystroke before querying
@@ -125,7 +164,12 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
  };
 
  const selectInstitution = (inst: any) => {
- setFormData({ ...formData, institutionName: inst.name, institutionId: resolveCanonicalInstitutionId(inst.id) });
+ setFormData({
+ ...formData,
+ institutionName: inst.name,
+ declaredInstitutionName: inst.name,
+ declaredInstitutionId: resolveCanonicalInstitutionId(inst.id),
+ });
  setShowInstitutionSuggestions(false);
  };
  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
@@ -628,6 +672,43 @@ export const StudentProfileView: React.FC<StudentProfileViewProps> = ({
  </div>
  )}
  </div>
+ )}
+ <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#DBE8F7] bg-[#F8FBFE] px-3 py-2">
+  <div className="flex items-center gap-2 text-[11px]">
+   <ShieldCheck className="w-3.5 h-3.5 text-[#1457D9]" />
+   <span className="font-semibold text-[#15243D]">Affiliation Status:</span>
+   {(() => {
+    const status = AffiliationService.normalizeStatus(formData.institutionAffiliationStatus);
+    if (status === 'VERIFIED') {
+     return <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">Verified by Institution</span>;
+    }
+    if (status === 'PENDING_VERIFICATION') {
+     return <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-bold">Pending Institutional Review</span>;
+    }
+    if (status === 'REJECTED' || status === 'REVOKED') {
+     return <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold">{status === 'REVOKED' ? 'Revoked' : 'Rejected'}</span>;
+    }
+    return <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 font-bold">Self-Declared (Unverified)</span>;
+   })()}
+  </div>
+  {formData.declaredInstitutionId &&
+   !(AffiliationService.normalizeStatus(formData.institutionAffiliationStatus) === 'VERIFIED' &&
+     formData.institutionId === formData.declaredInstitutionId) && (
+    <button
+     type="button"
+     onClick={handleRequestAffiliationVerification}
+     disabled={isRequestingAffiliation}
+     className="px-2.5 py-1 rounded-md bg-[#1457D9] text-white text-[11px] font-semibold hover:bg-[#0F46B5] disabled:opacity-60"
+    >
+     {isRequestingAffiliation ? 'Submitting...' : 'Request Official Verification'}
+    </button>
+   )}
+ </div>
+ {affiliationFeedback && (
+  <p className="mt-1.5 text-[11px] text-emerald-700 font-medium">{affiliationFeedback}</p>
+ )}
+ {affiliationError && (
+  <p className="mt-1.5 text-[11px] text-rose-600 font-medium">{affiliationError}</p>
  )}
  </div>
 

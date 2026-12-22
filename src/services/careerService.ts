@@ -3,144 +3,207 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  setDoc,
+} from 'firebase/firestore';
 import { SkillBridgeStorage } from './storageService';
-import { FirestoreDataService } from '../lib/firestoreService';
+import { sanitizeForFirestore } from '../lib/firestoreService';
 import { CareerEngine } from '../lib/careerEngine';
 import {
- CareerTarget,
- CareerAnalysisResult,
- StudentCareerPreference,
+  CareerTarget,
+  CareerAnalysisResult,
+  StudentCareerPreference,
 } from '../types/career';
+import { LearningResource } from '../types/learning';
+import { Opportunity } from '../types/opportunity';
 import { Student } from '../types/user';
+import { auth, db } from '../lib/firebase';
+import { isUnitTestFixtureMode } from '../lib/runtimeMode';
 
 export interface CallerContext {
- authUid?: string;
- role?: string;
- institutionId?: string;
+  authUid?: string;
+  role?: string;
+  institutionId?: string;
 }
 
-/**
- * Career Guidance Service.
- * Responsibilities:
- * - Fetch active career targets
- * - Fetch career target details
- * - Save student career preferences (multi-target supported)
- * - Fetch career analysis inputs
- * - Connect career requirements to existing pure deterministic engines
- * 
- * Note: Does NOT compute scoring internally; delegates strictly to CareerEngine.
- */
 export class CareerService {
- /**
- * Retrieves all active career targets.
- * Open to authenticated students, industry, and institutions.
- */
- static getActiveCareerTargets(): CareerTarget[] {
- const all = SkillBridgeStorage.getCareerTargets();
- return all.filter((t) => t.isActive !== false);
- }
+  static async fetchActiveCareerTargets(maxLimit = 100): Promise<CareerTarget[]> {
+    if (isUnitTestFixtureMode()) {
+      return this.getActiveCareerTargets();
+    }
+    if (!db) {
+      throw new Error('Firestore unavailable: Unable to load career targets.');
+    }
+    const cap = Math.min(Math.max(maxLimit, 1), 250);
+    const snap = await getDocs(query(collection(db, 'careerTargets'), limit(cap)));
+    return snap.docs
+      .map((d) => ({ ...(d.data() as CareerTarget), id: d.id }))
+      .filter((t) => t.isActive !== false);
+  }
 
- /**
- * Retrieves single career target by ID.
- */
- static getCareerTargetById(id: string): CareerTarget | undefined {
- return SkillBridgeStorage.getCareerTargetById(id);
- }
+  static async fetchStudentPreferences(
+    studentId: string,
+    caller?: CallerContext
+  ): Promise<StudentCareerPreference> {
+    if (caller && caller.role === 'STUDENT' && caller.authUid && caller.authUid !== studentId) {
+      throw new Error("Unauthorized: Cannot access another student's career preferences.");
+    }
+    if (isUnitTestFixtureMode()) {
+      return this.getStudentPreferences(studentId, caller);
+    }
+    if (!db) {
+      throw new Error('Firestore unavailable: Unable to load career preferences.');
+    }
+    const snap = await getDoc(doc(db, 'studentCareerTargets', studentId));
+    if (!snap.exists()) {
+      return {
+        studentId,
+        selectedTargetIds: [],
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    const data = snap.data() as StudentCareerPreference;
+    return {
+      studentId,
+      selectedTargetIds: Array.isArray(data.selectedTargetIds) ? data.selectedTargetIds : [],
+      updatedAt: data.updatedAt || new Date().toISOString(),
+    };
+  }
 
- /**
- * Retrieves student's career preferences (target IDs).
- * Enforces privacy: student can only fetch their own preferences unless caller is Institution.
- */
- static getStudentPreferences(
- studentId: string,
- caller?: CallerContext
- ): StudentCareerPreference {
- if (caller && caller.role === 'STUDENT' && caller.authUid && caller.authUid !== studentId) {
- throw new Error("Unauthorized: Cannot access another student's career preferences.");
- }
+  static async toggleCareerTargetPreference(
+    studentId: string,
+    targetId: string,
+    caller?: CallerContext
+  ): Promise<StudentCareerPreference> {
+    if (caller && caller.role === 'STUDENT' && caller.authUid && caller.authUid !== studentId) {
+      throw new Error("Unauthorized: Cannot modify another student's career preferences.");
+    }
 
- const pref = SkillBridgeStorage.getStudentCareerPreference(studentId);
- if (!pref) {
- return {
- studentId,
- selectedTargetIds: [],
- updatedAt: new Date().toISOString(),
- };
- }
- return pref;
- }
+    if (isUnitTestFixtureMode()) {
+      const current = this.getStudentPreferences(studentId, caller);
+      const existingSet = new Set(current.selectedTargetIds);
+      if (existingSet.has(targetId)) {
+        existingSet.delete(targetId);
+      } else {
+        existingSet.add(targetId);
+      }
+      const updated: StudentCareerPreference = {
+        studentId,
+        selectedTargetIds: Array.from(existingSet),
+        updatedAt: new Date().toISOString(),
+      };
+      SkillBridgeStorage.saveStudentCareerPreference(updated);
+      return updated;
+    }
 
- /**
- * Toggles or updates a student's career target preference.
- * Multi-target exploration is fully supported.
- * Does NOT alter the student profile or student skills.
- */
- static async toggleCareerTargetPreference(
- studentId: string,
- targetId: string,
- caller?: CallerContext
- ): Promise<StudentCareerPreference> {
- if (caller && caller.role === 'STUDENT' && caller.authUid && caller.authUid !== studentId) {
- throw new Error("Unauthorized: Cannot modify another student's career preferences.");
- }
+    if (!db || !auth?.currentUser || auth.currentUser.uid !== studentId) {
+      throw new Error('Authentication mismatch: Cannot update career preferences.');
+    }
 
- const current = this.getStudentPreferences(studentId, caller);
- const existingSet = new Set(current.selectedTargetIds);
+    const current = await this.fetchStudentPreferences(studentId, caller);
+    const existingSet = new Set(current.selectedTargetIds);
+    if (existingSet.has(targetId)) {
+      existingSet.delete(targetId);
+    } else {
+      existingSet.add(targetId);
+    }
 
- if (existingSet.has(targetId)) {
- existingSet.delete(targetId);
- } else {
- existingSet.add(targetId);
- }
+    const updated: StudentCareerPreference = {
+      studentId,
+      selectedTargetIds: Array.from(existingSet),
+      updatedAt: new Date().toISOString(),
+    };
+    await setDoc(doc(db, 'studentCareerTargets', studentId), sanitizeForFirestore(updated));
+    return updated;
+  }
 
- const updated: StudentCareerPreference = {
- studentId,
- selectedTargetIds: Array.from(existingSet),
- updatedAt: new Date().toISOString(),
- };
+  static async setCareerTargetPreferences(
+    studentId: string,
+    targetIds: string[],
+    caller?: CallerContext
+  ): Promise<StudentCareerPreference> {
+    if (caller && caller.role === 'STUDENT' && caller.authUid && caller.authUid !== studentId) {
+      throw new Error("Unauthorized: Cannot modify another student's career preferences.");
+    }
 
- SkillBridgeStorage.saveStudentCareerPreference(updated);
- return updated;
- }
+    const cleanIds = Array.from(
+      new Set(targetIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))
+    ).slice(0, 20);
 
- /**
- * Explicitly sets all selected career targets for a student.
- */
- static async setCareerTargetPreferences(
- studentId: string,
- targetIds: string[],
- caller?: CallerContext
- ): Promise<StudentCareerPreference> {
- if (caller && caller.role === 'STUDENT' && caller.authUid && caller.authUid !== studentId) {
- throw new Error("Unauthorized: Cannot modify another student's career preferences.");
- }
+    const updated: StudentCareerPreference = {
+      studentId,
+      selectedTargetIds: cleanIds,
+      updatedAt: new Date().toISOString(),
+    };
 
- const updated: StudentCareerPreference = {
- studentId,
- selectedTargetIds: targetIds,
- updatedAt: new Date().toISOString(),
- };
+    if (isUnitTestFixtureMode()) {
+      SkillBridgeStorage.saveStudentCareerPreference(updated);
+      return updated;
+    }
 
- SkillBridgeStorage.saveStudentCareerPreference(updated);
- return updated;
- }
+    if (!db || !auth?.currentUser || auth.currentUser.uid !== studentId) {
+      throw new Error('Authentication mismatch: Cannot update career preferences.');
+    }
+    await setDoc(doc(db, 'studentCareerTargets', studentId), sanitizeForFirestore(updated));
+    return updated;
+  }
 
- /**
- * Performs on-demand pure career-fit analysis for a student and target.
- * No Gemini dependency; pure deterministic delegation.
- */
- static analyzeCareerFit(
- student: Student,
- target: CareerTarget
- ): CareerAnalysisResult {
- const learningResources = SkillBridgeStorage.getLearningResources();
- const opportunities = SkillBridgeStorage.getOpportunities();
+  static analyzeCareerFit(
+    student: Student,
+    target: CareerTarget,
+    learningResourcesOverride?: LearningResource[],
+    opportunitiesOverride?: Opportunity[]
+  ): CareerAnalysisResult {
+    const learningResources =
+      learningResourcesOverride ??
+      (isUnitTestFixtureMode() ? SkillBridgeStorage.getLearningResources() : []);
+    const opportunities =
+      opportunitiesOverride ??
+      (isUnitTestFixtureMode() ? SkillBridgeStorage.getOpportunities() : []);
 
- return CareerEngine.analyzeCareerFit(
- student,
- target,
- learningResources,
- opportunities
- );
- }
+    return CareerEngine.analyzeCareerFit(student, target, learningResources, opportunities);
+  }
+
+  static getActiveCareerTargets(): CareerTarget[] {
+    if (!isUnitTestFixtureMode()) {
+      throw new Error('Synchronous CareerService.getActiveCareerTargets is disabled in runtime; use fetchActiveCareerTargets().');
+    }
+    const all = SkillBridgeStorage.getCareerTargets();
+    return all.filter((t) => t.isActive !== false);
+  }
+
+  static getCareerTargetById(id: string): CareerTarget | undefined {
+    if (!isUnitTestFixtureMode()) {
+      throw new Error('Synchronous CareerService.getCareerTargetById is disabled in runtime.');
+    }
+    return SkillBridgeStorage.getCareerTargetById(id);
+  }
+
+  static getStudentPreferences(
+    studentId: string,
+    caller?: CallerContext
+  ): StudentCareerPreference {
+    if (!isUnitTestFixtureMode()) {
+      throw new Error('Synchronous CareerService.getStudentPreferences is disabled in runtime; use fetchStudentPreferences().');
+    }
+    if (caller && caller.role === 'STUDENT' && caller.authUid && caller.authUid !== studentId) {
+      throw new Error("Unauthorized: Cannot access another student's career preferences.");
+    }
+
+    const pref = SkillBridgeStorage.getStudentCareerPreference(studentId);
+    if (!pref) {
+      return {
+        studentId,
+        selectedTargetIds: [],
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    return pref;
+  }
 }

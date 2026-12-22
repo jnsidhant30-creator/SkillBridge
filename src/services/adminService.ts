@@ -16,6 +16,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getCountFromServer,
   setDoc,
   updateDoc,
   query,
@@ -25,7 +26,8 @@ import {
   serverTimestamp,
   Timestamp,
 } from 'firebase/firestore';
-import { db, auth } from '../lib/firebase';
+import { db, auth, app } from '../lib/firebase';
+import { getFunctions, httpsCallable } from 'firebase/functions';
 import { AUTHORIZED_ADMIN_UID } from '../constants/auth';
 import { sanitizeForFirestore } from '../lib/firestoreService';
 import {
@@ -56,6 +58,56 @@ const COLLECTIONS = {
   PUBLIC_PASSPORTS: 'publicPassports',
 } as const;
 
+export interface AdminActionResult {
+  success: boolean;
+  partialSuccess?: boolean;
+  warning?: string;
+  claimsSynced?: boolean;
+  authSynced?: boolean;
+  organizationRecordId?: string | null;
+  error?: string;
+}
+
+const buildOrgApprovalResult = (data: {
+  success?: boolean;
+  claimsSynced?: boolean;
+  organizationRecordId?: string | null;
+  warning?: string;
+}): AdminActionResult => {
+  const warning =
+    data?.warning ||
+    (data?.claimsSynced === false
+      ? 'Profile updated, but custom role claims synchronization failed. Retry approval to synchronize user permissions.'
+      : undefined);
+  return {
+    success: Boolean(data?.success),
+    partialSuccess: Boolean(data?.success && warning),
+    warning,
+    claimsSynced: data?.claimsSynced,
+    organizationRecordId: data?.organizationRecordId ?? null,
+  };
+};
+
+const buildAccountStatusResult = (data: {
+  success?: boolean;
+  authSynced?: boolean;
+  organizationRecordId?: string | null;
+  warning?: string;
+}): AdminActionResult => {
+  const warning =
+    data?.warning ||
+    (data?.authSynced === false
+      ? 'Profile status updated, but Firebase Auth session state could not be synchronized. Retry status sync.'
+      : undefined);
+  return {
+    success: Boolean(data?.success),
+    partialSuccess: Boolean(data?.success && warning),
+    warning,
+    authSynced: data?.authSynced,
+    organizationRecordId: data?.organizationRecordId ?? null,
+  };
+};
+
 export class AdminService {
   /**
    * Defensive assertion verifying that the caller matches the single
@@ -74,7 +126,10 @@ export class AdminService {
   // 1. OVERVIEW & METRICS
   // ==========================================
 
+  static readonly MAX_ADMIN_QUERY_LIMIT = 250;
+
   static async getOverviewStats(): Promise<AdminStatOverview> {
+    this.assertAuthorizedAdmin();
     if (!db) {
       return {
         totalStudents: 0,
@@ -91,13 +146,51 @@ export class AdminService {
     }
 
     try {
+      // Prefer exact server-side aggregation counts to avoid silent 500-doc capping or downloading thousands of documents.
+      if (typeof getCountFromServer === 'function') {
+        const countResults = await Promise.allSettled([
+          getCountFromServer(collection(db, COLLECTIONS.STUDENTS)),
+          getCountFromServer(collection(db, COLLECTIONS.INSTITUTIONS)),
+          getCountFromServer(collection(db, COLLECTIONS.INDUSTRIES)),
+          getCountFromServer(query(collection(db, COLLECTIONS.INSTITUTIONS), where('approvalStatus', '==', 'APPROVED'))),
+          getCountFromServer(query(collection(db, COLLECTIONS.INDUSTRIES), where('approvalStatus', '==', 'APPROVED'))),
+          getCountFromServer(query(collection(db, COLLECTIONS.INSTITUTIONS), where('approvalStatus', '==', 'PENDING'))),
+          getCountFromServer(query(collection(db, COLLECTIONS.INDUSTRIES), where('approvalStatus', '==', 'PENDING'))),
+          getCountFromServer(query(collection(db, COLLECTIONS.OPPORTUNITIES), where('status', 'in', ['OPEN', 'PUBLISHED']))),
+          getCountFromServer(collection(db, COLLECTIONS.APPLICATIONS)),
+          getCountFromServer(collection(db, COLLECTIONS.USERS)),
+        ]);
+
+        const allRejected = countResults.every((r) => r.status === 'rejected');
+        if (allRejected) {
+          throw new Error('Unable to load platform overview metrics. Please verify Firestore permissions and connection.');
+        }
+
+        const extractCount = (idx: number): number =>
+          countResults[idx].status === 'fulfilled' ? Number(countResults[idx].value.data()?.count || 0) : 0;
+
+        return {
+          totalStudents: extractCount(0),
+          totalInstitutions: extractCount(1),
+          totalIndustries: extractCount(2),
+          verifiedInstitutions: extractCount(3),
+          verifiedIndustries: extractCount(4),
+          pendingInstitutionApprovals: extractCount(5),
+          pendingIndustryApprovals: extractCount(6),
+          totalActiveOpportunities: extractCount(7),
+          totalApplications: extractCount(8),
+          totalUsers: extractCount(9),
+        };
+      }
+
+      const cap = this.MAX_ADMIN_QUERY_LIMIT;
       const results = await Promise.allSettled([
-        getDocs(collection(db, COLLECTIONS.STUDENTS)),
-        getDocs(collection(db, COLLECTIONS.INSTITUTIONS)),
-        getDocs(collection(db, COLLECTIONS.INDUSTRIES)),
-        getDocs(collection(db, COLLECTIONS.OPPORTUNITIES)),
-        getDocs(collection(db, COLLECTIONS.APPLICATIONS)),
-        getDocs(collection(db, COLLECTIONS.USERS)),
+        getDocs(query(collection(db, COLLECTIONS.STUDENTS), limit(cap))),
+        getDocs(query(collection(db, COLLECTIONS.INSTITUTIONS), limit(cap))),
+        getDocs(query(collection(db, COLLECTIONS.INDUSTRIES), limit(cap))),
+        getDocs(query(collection(db, COLLECTIONS.OPPORTUNITIES), limit(cap))),
+        getDocs(query(collection(db, COLLECTIONS.APPLICATIONS), limit(cap))),
+        getDocs(query(collection(db, COLLECTIONS.USERS), limit(cap))),
       ]);
 
       const collectionNames = ['students', 'institutions', 'industries', 'opportunities', 'applications', 'users'];
@@ -188,12 +281,14 @@ export class AdminService {
     targetType?: string;
     limitCount?: number;
   }): Promise<AdminAuditLog[]> {
+    this.assertAuthorizedAdmin();
     if (!db) return [];
     try {
+      const cap = Math.min(Math.max(filter?.limitCount || 100, 1), 500);
       const q = query(
         collection(db, COLLECTIONS.AUDIT_LOGS),
         orderBy('timestamp', 'desc'),
-        limit(filter?.limitCount || 100)
+        limit(cap)
       );
       const snap = await getDocs(q);
       let logs = snap.docs.map((d) => {
@@ -235,10 +330,13 @@ export class AdminService {
     search?: string;
     status?: string;
     location?: string;
+    limitCount?: number;
   }): Promise<AdminInstitutionRecord[]> {
+    this.assertAuthorizedAdmin();
     if (!db) return [];
     try {
-      const snap = await getDocs(collection(db, COLLECTIONS.INSTITUTIONS));
+      const cap = Math.min(Math.max(filter?.limitCount || this.MAX_ADMIN_QUERY_LIMIT, 1), 500);
+      const snap = await getDocs(query(collection(db, COLLECTIONS.INSTITUTIONS), limit(cap)));
       let records: AdminInstitutionRecord[] = snap.docs.map((d) => {
         const data = d.data();
         const approvalStatus: ApprovalStatus =
@@ -447,50 +545,36 @@ export class AdminService {
     }
   }
 
+  static async callAdminCallable<TReq, TRes>(name: string, payload: TReq): Promise<TRes> {
+    this.assertAuthorizedAdmin();
+    if (!app) {
+      throw new Error('Firebase app is not initialized.');
+    }
+    const callable = httpsCallable<TReq, TRes>(getFunctions(app), name);
+    const res = await callable(payload);
+    return res.data;
+  }
+
   static async approveInstitution(
     id: string,
     actorUid: string,
-    reason?: string
-  ): Promise<{ success: boolean; error?: string }> {
+    reason?: string,
+    targetUid?: string
+  ): Promise<AdminActionResult> {
     if (!db) return { success: false, error: 'Database uninitialized' };
     try {
-      const now = new Date().toISOString();
-      const ref = doc(db, COLLECTIONS.INSTITUTIONS, id);
-      const snap = await getDoc(ref);
-      const prevData = snap.data();
-
-      await updateDoc(ref, {
-        approvalStatus: 'APPROVED',
-        verificationStatus: 'VERIFIED',
-        verified: true,
-        reviewedBy: actorUid,
-        reviewedAt: now,
-        updatedAt: now,
-      });
-
-      // Synchronize associated user account if it exists
-      const userRef = doc(db, COLLECTIONS.USERS, id);
-      const userSnap = await getDoc(userRef);
-      if (userSnap.exists()) {
-        await updateDoc(userRef, {
-          approvalStatus: 'APPROVED',
-          status: 'ACTIVE',
-          reviewedBy: actorUid,
-          reviewedAt: now,
-        });
-      }
-
-      await this.recordAuditLog({
-        action: 'APPROVE_INSTITUTION',
-        performedBy: actorUid,
-        targetId: id,
-        targetType: 'INSTITUTION',
-        previousStatus: prevData?.approvalStatus || 'PENDING',
-        newStatus: 'APPROVED',
+      this.assertAuthorizedAdmin(actorUid);
+      const data = await this.callAdminCallable<
+        { targetUid: string; role: 'INSTITUTION'; organizationRecordId?: string; decision: 'APPROVED'; reason?: string },
+        { success: boolean; decision: string; claimsSynced?: boolean; organizationRecordId?: string; warning?: string }
+      >('adminApproveOrganizationAccount', {
+        targetUid: targetUid || id,
+        role: 'INSTITUTION',
+        organizationRecordId: id,
+        decision: 'APPROVED',
         reason: reason || 'Accreditation verified by platform administrator.',
       });
-
-      return { success: true };
+      return buildOrgApprovalResult(data);
     } catch (err: any) {
       return { success: false, error: err?.message || 'Failed to approve institution.' };
     }
@@ -499,52 +583,27 @@ export class AdminService {
   static async rejectInstitution(
     id: string,
     actorUid: string,
-    reason: string
-  ): Promise<{ success: boolean; error?: string }> {
+    reason: string,
+    targetUid?: string
+  ): Promise<AdminActionResult> {
     if (!db) return { success: false, error: 'Database uninitialized' };
     if (!reason || reason.trim().length < 5) {
       return { success: false, error: 'A specific rejection reason is required (minimum 5 characters).' };
     }
 
     try {
-      const now = new Date().toISOString();
-      const ref = doc(db, COLLECTIONS.INSTITUTIONS, id);
-      const snap = await getDoc(ref);
-      const prevData = snap.data();
-
-      await updateDoc(ref, {
-        approvalStatus: 'REJECTED',
-        verificationStatus: 'REJECTED',
-        verified: false,
-        rejectionReason: reason.trim(),
-        reviewedBy: actorUid,
-        reviewedAt: now,
-        updatedAt: now,
-      });
-
-      const userRef = doc(db, COLLECTIONS.USERS, id);
-      const userSnap = await getDoc(userRef);
-      if (userSnap.exists()) {
-        await updateDoc(userRef, {
-          approvalStatus: 'REJECTED',
-          status: 'REJECTED',
-          rejectionReason: reason.trim(),
-          reviewedBy: actorUid,
-          reviewedAt: now,
-        });
-      }
-
-      await this.recordAuditLog({
-        action: 'REJECT_INSTITUTION',
-        performedBy: actorUid,
-        targetId: id,
-        targetType: 'INSTITUTION',
-        previousStatus: prevData?.approvalStatus || 'PENDING',
-        newStatus: 'REJECTED',
+      this.assertAuthorizedAdmin(actorUid);
+      const data = await this.callAdminCallable<
+        { targetUid: string; role: 'INSTITUTION'; organizationRecordId?: string; decision: 'REJECTED'; reason: string },
+        { success: boolean; claimsSynced?: boolean; organizationRecordId?: string; warning?: string }
+      >('adminApproveOrganizationAccount', {
+        targetUid: targetUid || id,
+        role: 'INSTITUTION',
+        organizationRecordId: id,
+        decision: 'REJECTED',
         reason: reason.trim(),
       });
-
-      return { success: true };
+      return buildOrgApprovalResult(data);
     } catch (err: any) {
       return { success: false, error: err?.message || 'Failed to reject institution.' };
     }
@@ -553,42 +612,27 @@ export class AdminService {
   static async suspendInstitution(
     id: string,
     actorUid: string,
-    reason: string
-  ): Promise<{ success: boolean; error?: string }> {
+    reason: string,
+    targetUid?: string
+  ): Promise<AdminActionResult> {
     if (!db) return { success: false, error: 'Database uninitialized' };
     if (!reason?.trim()) {
       return { success: false, error: 'A suspension reason is required.' };
     }
 
     try {
-      const now = new Date().toISOString();
-      await updateDoc(doc(db, COLLECTIONS.INSTITUTIONS, id), {
-        approvalStatus: 'SUSPENDED',
-        verificationStatus: 'SUSPENDED',
+      this.assertAuthorizedAdmin(actorUid);
+      const data = await this.callAdminCallable<
+        { targetUid: string; status: 'SUSPENDED'; reason: string; organizationType: 'INSTITUTION'; organizationRecordId?: string },
+        { success: boolean; authSynced?: boolean; organizationRecordId?: string | null; warning?: string }
+      >('adminSetUserAccountStatus', {
+        targetUid: targetUid || id,
         status: 'SUSPENDED',
-        suspensionReason: reason.trim(),
-        updatedAt: now,
-      });
-
-      const userRef = doc(db, COLLECTIONS.USERS, id);
-      const userSnap = await getDoc(userRef);
-      if (userSnap.exists()) {
-        await updateDoc(userRef, {
-          status: 'SUSPENDED',
-          approvalStatus: 'SUSPENDED',
-          statusChangeReason: reason.trim(),
-        });
-      }
-
-      await this.recordAuditLog({
-        action: 'SUSPEND_INSTITUTION',
-        performedBy: actorUid,
-        targetId: id,
-        targetType: 'INSTITUTION',
-        newStatus: 'SUSPENDED',
         reason: reason.trim(),
+        organizationType: 'INSTITUTION',
+        organizationRecordId: id,
       });
-      return { success: true };
+      return buildAccountStatusResult(data);
     } catch (err: any) {
       return { success: false, error: err?.message || 'Failed to suspend institution.' };
     }
@@ -596,35 +640,22 @@ export class AdminService {
 
   static async reactivateInstitution(
     id: string,
-    actorUid: string
-  ): Promise<{ success: boolean; error?: string }> {
+    actorUid: string,
+    targetUid?: string
+  ): Promise<AdminActionResult> {
     if (!db) return { success: false, error: 'Database uninitialized' };
     try {
-      const now = new Date().toISOString();
-      await updateDoc(doc(db, COLLECTIONS.INSTITUTIONS, id), {
-        approvalStatus: 'APPROVED',
-        verificationStatus: 'VERIFIED',
+      this.assertAuthorizedAdmin(actorUid);
+      const data = await this.callAdminCallable<
+        { targetUid: string; status: 'ACTIVE'; organizationType: 'INSTITUTION'; organizationRecordId?: string },
+        { success: boolean; authSynced?: boolean; organizationRecordId?: string | null; warning?: string }
+      >('adminSetUserAccountStatus', {
+        targetUid: targetUid || id,
         status: 'ACTIVE',
-        updatedAt: now,
+        organizationType: 'INSTITUTION',
+        organizationRecordId: id,
       });
-
-      const userRef = doc(db, COLLECTIONS.USERS, id);
-      const userSnap = await getDoc(userRef);
-      if (userSnap.exists()) {
-        await updateDoc(userRef, {
-          status: 'ACTIVE',
-          approvalStatus: 'APPROVED',
-        });
-      }
-
-      await this.recordAuditLog({
-        action: 'REACTIVATE_INSTITUTION',
-        performedBy: actorUid,
-        targetId: id,
-        targetType: 'INSTITUTION',
-        newStatus: 'ACTIVE',
-      });
-      return { success: true };
+      return buildAccountStatusResult(data);
     } catch (err: any) {
       return { success: false, error: err?.message || 'Failed to reactivate institution.' };
     }
@@ -639,10 +670,13 @@ export class AdminService {
     status?: string;
     sector?: string;
     location?: string;
+    limitCount?: number;
   }): Promise<AdminIndustryRecord[]> {
+    this.assertAuthorizedAdmin();
     if (!db) return [];
     try {
-      const snap = await getDocs(collection(db, COLLECTIONS.INDUSTRIES));
+      const cap = Math.min(Math.max(filter?.limitCount || this.MAX_ADMIN_QUERY_LIMIT, 1), 500);
+      const snap = await getDocs(query(collection(db, COLLECTIONS.INDUSTRIES), limit(cap)));
       let records: AdminIndustryRecord[] = snap.docs.map((d) => {
         const data = d.data();
         const approvalStatus: ApprovalStatus =
@@ -802,46 +836,23 @@ export class AdminService {
   static async approveIndustry(
     id: string,
     actorUid: string,
-    reason?: string
-  ): Promise<{ success: boolean; error?: string }> {
+    reason?: string,
+    targetUid?: string
+  ): Promise<AdminActionResult> {
     if (!db) return { success: false, error: 'Database uninitialized' };
     try {
-      const now = new Date().toISOString();
-      const ref = doc(db, COLLECTIONS.INDUSTRIES, id);
-      const snap = await getDoc(ref);
-      const prevData = snap.data();
-
-      await updateDoc(ref, {
-        approvalStatus: 'APPROVED',
-        verificationStatus: 'VERIFIED',
-        verified: true,
-        reviewedBy: actorUid,
-        reviewedAt: now,
-        updatedAt: now,
-      });
-
-      const userRef = doc(db, COLLECTIONS.USERS, id);
-      const userSnap = await getDoc(userRef);
-      if (userSnap.exists()) {
-        await updateDoc(userRef, {
-          approvalStatus: 'APPROVED',
-          status: 'ACTIVE',
-          reviewedBy: actorUid,
-          reviewedAt: now,
-        });
-      }
-
-      await this.recordAuditLog({
-        action: 'APPROVE_INDUSTRY',
-        performedBy: actorUid,
-        targetId: id,
-        targetType: 'INDUSTRY',
-        previousStatus: prevData?.approvalStatus || 'PENDING',
-        newStatus: 'APPROVED',
+      this.assertAuthorizedAdmin(actorUid);
+      const data = await this.callAdminCallable<
+        { targetUid: string; role: 'INDUSTRY'; organizationRecordId?: string; decision: 'APPROVED'; reason?: string },
+        { success: boolean; claimsSynced?: boolean; organizationRecordId?: string; warning?: string }
+      >('adminApproveOrganizationAccount', {
+        targetUid: targetUid || id,
+        role: 'INDUSTRY',
+        organizationRecordId: id,
+        decision: 'APPROVED',
         reason: reason || 'Company business registration approved.',
       });
-
-      return { success: true };
+      return buildOrgApprovalResult(data);
     } catch (err: any) {
       return { success: false, error: err?.message || 'Failed to approve industry.' };
     }
@@ -850,52 +861,27 @@ export class AdminService {
   static async rejectIndustry(
     id: string,
     actorUid: string,
-    reason: string
-  ): Promise<{ success: boolean; error?: string }> {
+    reason: string,
+    targetUid?: string
+  ): Promise<AdminActionResult> {
     if (!db) return { success: false, error: 'Database uninitialized' };
     if (!reason || reason.trim().length < 5) {
       return { success: false, error: 'A specific rejection reason is required (minimum 5 characters).' };
     }
 
     try {
-      const now = new Date().toISOString();
-      const ref = doc(db, COLLECTIONS.INDUSTRIES, id);
-      const snap = await getDoc(ref);
-      const prevData = snap.data();
-
-      await updateDoc(ref, {
-        approvalStatus: 'REJECTED',
-        verificationStatus: 'REJECTED',
-        verified: false,
-        rejectionReason: reason.trim(),
-        reviewedBy: actorUid,
-        reviewedAt: now,
-        updatedAt: now,
-      });
-
-      const userRef = doc(db, COLLECTIONS.USERS, id);
-      const userSnap = await getDoc(userRef);
-      if (userSnap.exists()) {
-        await updateDoc(userRef, {
-          approvalStatus: 'REJECTED',
-          status: 'REJECTED',
-          rejectionReason: reason.trim(),
-          reviewedBy: actorUid,
-          reviewedAt: now,
-        });
-      }
-
-      await this.recordAuditLog({
-        action: 'REJECT_INDUSTRY',
-        performedBy: actorUid,
-        targetId: id,
-        targetType: 'INDUSTRY',
-        previousStatus: prevData?.approvalStatus || 'PENDING',
-        newStatus: 'REJECTED',
+      this.assertAuthorizedAdmin(actorUid);
+      const data = await this.callAdminCallable<
+        { targetUid: string; role: 'INDUSTRY'; organizationRecordId?: string; decision: 'REJECTED'; reason: string },
+        { success: boolean; claimsSynced?: boolean; organizationRecordId?: string; warning?: string }
+      >('adminApproveOrganizationAccount', {
+        targetUid: targetUid || id,
+        role: 'INDUSTRY',
+        organizationRecordId: id,
+        decision: 'REJECTED',
         reason: reason.trim(),
       });
-
-      return { success: true };
+      return buildOrgApprovalResult(data);
     } catch (err: any) {
       return { success: false, error: err?.message || 'Failed to reject industry.' };
     }
@@ -904,41 +890,27 @@ export class AdminService {
   static async suspendIndustry(
     id: string,
     actorUid: string,
-    reason: string
-  ): Promise<{ success: boolean; error?: string }> {
+    reason: string,
+    targetUid?: string
+  ): Promise<AdminActionResult> {
     if (!db) return { success: false, error: 'Database uninitialized' };
     if (!reason?.trim()) {
       return { success: false, error: 'Suspension reason is required.' };
     }
 
     try {
-      const now = new Date().toISOString();
-      await updateDoc(doc(db, COLLECTIONS.INDUSTRIES, id), {
-        approvalStatus: 'SUSPENDED',
+      this.assertAuthorizedAdmin(actorUid);
+      const data = await this.callAdminCallable<
+        { targetUid: string; status: 'SUSPENDED'; reason: string; organizationType: 'INDUSTRY'; organizationRecordId?: string },
+        { success: boolean; authSynced?: boolean; organizationRecordId?: string | null; warning?: string }
+      >('adminSetUserAccountStatus', {
+        targetUid: targetUid || id,
         status: 'SUSPENDED',
-        suspensionReason: reason.trim(),
-        updatedAt: now,
-      });
-
-      const userRef = doc(db, COLLECTIONS.USERS, id);
-      const userSnap = await getDoc(userRef);
-      if (userSnap.exists()) {
-        await updateDoc(userRef, {
-          status: 'SUSPENDED',
-          approvalStatus: 'SUSPENDED',
-          statusChangeReason: reason.trim(),
-        });
-      }
-
-      await this.recordAuditLog({
-        action: 'SUSPEND_INDUSTRY',
-        performedBy: actorUid,
-        targetId: id,
-        targetType: 'INDUSTRY',
-        newStatus: 'SUSPENDED',
         reason: reason.trim(),
+        organizationType: 'INDUSTRY',
+        organizationRecordId: id,
       });
-      return { success: true };
+      return buildAccountStatusResult(data);
     } catch (err: any) {
       return { success: false, error: err?.message || 'Failed to suspend company.' };
     }
@@ -946,34 +918,22 @@ export class AdminService {
 
   static async reactivateIndustry(
     id: string,
-    actorUid: string
-  ): Promise<{ success: boolean; error?: string }> {
+    actorUid: string,
+    targetUid?: string
+  ): Promise<AdminActionResult> {
     if (!db) return { success: false, error: 'Database uninitialized' };
     try {
-      const now = new Date().toISOString();
-      await updateDoc(doc(db, COLLECTIONS.INDUSTRIES, id), {
-        approvalStatus: 'APPROVED',
+      this.assertAuthorizedAdmin(actorUid);
+      const data = await this.callAdminCallable<
+        { targetUid: string; status: 'ACTIVE'; organizationType: 'INDUSTRY'; organizationRecordId?: string },
+        { success: boolean; authSynced?: boolean; organizationRecordId?: string | null; warning?: string }
+      >('adminSetUserAccountStatus', {
+        targetUid: targetUid || id,
         status: 'ACTIVE',
-        updatedAt: now,
+        organizationType: 'INDUSTRY',
+        organizationRecordId: id,
       });
-
-      const userRef = doc(db, COLLECTIONS.USERS, id);
-      const userSnap = await getDoc(userRef);
-      if (userSnap.exists()) {
-        await updateDoc(userRef, {
-          status: 'ACTIVE',
-          approvalStatus: 'APPROVED',
-        });
-      }
-
-      await this.recordAuditLog({
-        action: 'REACTIVATE_INDUSTRY',
-        performedBy: actorUid,
-        targetId: id,
-        targetType: 'INDUSTRY',
-        newStatus: 'ACTIVE',
-      });
-      return { success: true };
+      return buildAccountStatusResult(data);
     } catch (err: any) {
       return { success: false, error: err?.message || 'Failed to reactivate company.' };
     }
@@ -986,10 +946,18 @@ export class AdminService {
   static async getStudents(filter?: {
     search?: string;
     institutionId?: string;
+    limitCount?: number;
   }): Promise<Student[]> {
+    this.assertAuthorizedAdmin();
     if (!db) return [];
     try {
-      const snap = await getDocs(collection(db, COLLECTIONS.STUDENTS));
+      const cap = Math.min(Math.max(filter?.limitCount || this.MAX_ADMIN_QUERY_LIMIT, 1), 500);
+      const baseRef = collection(db, COLLECTIONS.STUDENTS);
+      const q =
+        filter?.institutionId && filter.institutionId !== 'ALL'
+          ? query(baseRef, where('institutionId', '==', filter.institutionId), limit(cap))
+          : query(baseRef, limit(cap));
+      const snap = await getDocs(q);
       let students: Student[] = snap.docs.map((d) => d.data() as Student);
 
       if (filter?.search) {
@@ -1016,33 +984,23 @@ export class AdminService {
     studentUid: string,
     actorUid: string,
     reason: string
-  ): Promise<{ success: boolean; error?: string }> {
+  ): Promise<AdminActionResult> {
     if (!db) return { success: false, error: 'Database uninitialized' };
     if (!reason?.trim()) {
       return { success: false, error: 'Suspension reason is required.' };
     }
 
     try {
-      const userRef = doc(db, COLLECTIONS.USERS, studentUid);
-      const userSnap = await getDoc(userRef);
-      if (userSnap.exists()) {
-        await updateDoc(userRef, {
-          status: 'SUSPENDED',
-          statusChangeReason: reason.trim(),
-          updatedAt: new Date().toISOString(),
-        });
-      }
-
-      await this.recordAuditLog({
-        action: 'SUSPEND_STUDENT',
-        performedBy: actorUid,
-        targetId: studentUid,
-        targetType: 'USER',
-        newStatus: 'SUSPENDED',
+      this.assertAuthorizedAdmin(actorUid);
+      const data = await this.callAdminCallable<
+        { targetUid: string; status: 'SUSPENDED'; reason: string },
+        { success: boolean; authSynced?: boolean; warning?: string }
+      >('adminSetUserAccountStatus', {
+        targetUid: studentUid,
+        status: 'SUSPENDED',
         reason: reason.trim(),
       });
-
-      return { success: true };
+      return buildAccountStatusResult(data);
     } catch (err: any) {
       return { success: false, error: err?.message || 'Failed to suspend student account.' };
     }
@@ -1051,27 +1009,18 @@ export class AdminService {
   static async reactivateStudent(
     studentUid: string,
     actorUid: string
-  ): Promise<{ success: boolean; error?: string }> {
+  ): Promise<AdminActionResult> {
     if (!db) return { success: false, error: 'Database uninitialized' };
     try {
-      const userRef = doc(db, COLLECTIONS.USERS, studentUid);
-      const userSnap = await getDoc(userRef);
-      if (userSnap.exists()) {
-        await updateDoc(userRef, {
-          status: 'ACTIVE',
-          updatedAt: new Date().toISOString(),
-        });
-      }
-
-      await this.recordAuditLog({
-        action: 'REACTIVATE_STUDENT',
-        performedBy: actorUid,
-        targetId: studentUid,
-        targetType: 'USER',
-        newStatus: 'ACTIVE',
+      this.assertAuthorizedAdmin(actorUid);
+      const data = await this.callAdminCallable<
+        { targetUid: string; status: 'ACTIVE' },
+        { success: boolean; authSynced?: boolean; warning?: string }
+      >('adminSetUserAccountStatus', {
+        targetUid: studentUid,
+        status: 'ACTIVE',
       });
-
-      return { success: true };
+      return buildAccountStatusResult(data);
     } catch (err: any) {
       return { success: false, error: err?.message || 'Failed to reactivate student account.' };
     }
@@ -1085,10 +1034,13 @@ export class AdminService {
     search?: string;
     role?: string;
     status?: string;
+    limitCount?: number;
   }): Promise<AdminUserRecord[]> {
+    this.assertAuthorizedAdmin();
     if (!db) return [];
     try {
-      const snap = await getDocs(collection(db, COLLECTIONS.USERS));
+      const cap = Math.min(Math.max(filter?.limitCount || this.MAX_ADMIN_QUERY_LIMIT, 1), 500);
+      const snap = await getDocs(query(collection(db, COLLECTIONS.USERS), limit(cap)));
       let users: AdminUserRecord[] = snap.docs.map((d) => {
         const data = d.data();
         return {
@@ -1134,39 +1086,25 @@ export class AdminService {
     status: AccountStatus,
     actorUid: string,
     reason?: string
-  ): Promise<{ success: boolean; error?: string }> {
+  ): Promise<AdminActionResult> {
     if (!db) return { success: false, error: 'Database uninitialized' };
     if (targetUid === actorUid && status === 'SUSPENDED') {
       return { success: false, error: 'Self-suspension of administrator accounts is disallowed.' };
     }
 
     try {
-      const userRef = doc(db, COLLECTIONS.USERS, targetUid);
-      const userSnap = await getDoc(userRef);
-      if (!userSnap.exists()) {
-        return { success: false, error: 'Target user does not exist.' };
-      }
-
-      const prevStatus = userSnap.data()?.status || 'UNKNOWN';
-
-      await updateDoc(userRef, {
-        status,
-        approvalStatus: status === 'ACTIVE' ? 'APPROVED' : status === 'SUSPENDED' ? 'SUSPENDED' : prevStatus,
-        statusChangeReason: reason || null,
-        updatedAt: new Date().toISOString(),
+      this.assertAuthorizedAdmin(actorUid);
+      const mappedStatus =
+        status === 'SUSPENDED' || status === 'DEACTIVATED' ? status : 'ACTIVE';
+      const data = await this.callAdminCallable<
+        { targetUid: string; status: 'ACTIVE' | 'SUSPENDED' | 'DEACTIVATED'; reason?: string },
+        { success: boolean; authSynced?: boolean; organizationRecordId?: string | null; warning?: string }
+      >('adminSetUserAccountStatus', {
+        targetUid,
+        status: mappedStatus,
+        ...(reason?.trim() ? { reason: reason.trim() } : {}),
       });
-
-      await this.recordAuditLog({
-        action: 'USER_STATUS_CHANGE',
-        performedBy: actorUid,
-        targetId: targetUid,
-        targetType: 'USER',
-        previousStatus: prevStatus,
-        newStatus: status,
-        reason: reason || undefined,
-      });
-
-      return { success: true };
+      return buildAccountStatusResult(data);
     } catch (err: any) {
       return { success: false, error: err?.message || 'Failed to update user account status.' };
     }
@@ -1224,10 +1162,13 @@ export class AdminService {
   static async getOpportunities(filter?: {
     search?: string;
     status?: OpportunityStatus;
+    limitCount?: number;
   }): Promise<Opportunity[]> {
+    this.assertAuthorizedAdmin();
     if (!db) return [];
     try {
-      const snap = await getDocs(collection(db, COLLECTIONS.OPPORTUNITIES));
+      const cap = Math.min(Math.max(filter?.limitCount || this.MAX_ADMIN_QUERY_LIMIT, 1), 500);
+      const snap = await getDocs(query(collection(db, COLLECTIONS.OPPORTUNITIES), limit(cap)));
       let opps = snap.docs.map((d) => d.data() as Opportunity);
 
       if (filter?.search) {
@@ -1292,10 +1233,13 @@ export class AdminService {
   static async getApplications(filter?: {
     search?: string;
     status?: ApplicationStatus;
+    limitCount?: number;
   }): Promise<Application[]> {
+    this.assertAuthorizedAdmin();
     if (!db) return [];
     try {
-      const snap = await getDocs(collection(db, COLLECTIONS.APPLICATIONS));
+      const cap = Math.min(Math.max(filter?.limitCount || this.MAX_ADMIN_QUERY_LIMIT, 1), 500);
+      const snap = await getDocs(query(collection(db, COLLECTIONS.APPLICATIONS), limit(cap)));
       let apps = snap.docs.map((d) => d.data() as Application);
 
       if (filter?.search) {
@@ -1383,19 +1327,49 @@ export class AdminService {
   // ==========================================
 
   static async exportToCSV(
-    type: 'institutions' | 'industries' | 'students' | 'opportunities' | 'audit_logs'
+    type: 'institutions' | 'industries' | 'students' | 'opportunities' | 'audit_logs',
+    limitCount: number = 250
   ): Promise<string> {
+    this.assertAuthorizedAdmin();
+    const boundedLimit = Math.min(Math.max(Number(limitCount) || 250, 1), 500);
+
+    if (auth?.currentUser && app) {
+      const callable = httpsCallable<
+        { type: string; limit: number },
+        { success: boolean; csv: string }
+      >(getFunctions(app), 'adminExportDatasetAuthoritative');
+      const res = await callable({ type, limit: boundedLimit });
+      return res.data?.csv || '';
+    }
+
     const escape = (val: any) => `"${String(val ?? '').replace(/"/g, '""')}"`;
 
+    const targetTypeMap: Record<
+      'institutions' | 'industries' | 'students' | 'opportunities' | 'audit_logs',
+      'INSTITUTION' | 'INDUSTRY' | 'USER' | 'OPPORTUNITY' | 'SYSTEM'
+    > = {
+      institutions: 'INSTITUTION',
+      industries: 'INDUSTRY',
+      students: 'USER',
+      opportunities: 'OPPORTUNITY',
+      audit_logs: 'SYSTEM',
+    };
+
+    await this.recordAuditLog({
+      action: 'ADMIN_BULK_EXPORT',
+      performedBy: auth?.currentUser?.uid || AUTHORIZED_ADMIN_UID,
+      targetType: targetTypeMap[type],
+      details: { exportDataset: type, limitApplied: boundedLimit },
+    });
+
     if (type === 'institutions') {
-      const data = await this.getInstitutions();
-      const headers = ['ID', 'Name', 'Type', 'Location', 'Contact Email', 'Status', 'Verified', 'Created At'];
+      const data = await this.getInstitutions({ limitCount: boundedLimit });
+      const headers = ['ID', 'Name', 'Type', 'Location', 'Approval Status', 'Verified', 'Created At'];
       const rows = data.map((d) => [
         escape(d.id),
         escape(d.name),
         escape(d.type),
         escape(d.location),
-        escape(d.contactEmail),
         escape(d.approvalStatus),
         escape(d.verified),
         escape(d.createdAt),
@@ -1404,14 +1378,13 @@ export class AdminService {
     }
 
     if (type === 'industries') {
-      const data = await this.getIndustries();
-      const headers = ['ID', 'Company Name', 'Sector', 'Location', 'Contact Email', 'Status', 'Verified', 'Created At'];
+      const data = await this.getIndustries({ limitCount: boundedLimit });
+      const headers = ['ID', 'Company Name', 'Sector', 'Location', 'Approval Status', 'Verified', 'Created At'];
       const rows = data.map((d) => [
         escape(d.id),
         escape(d.companyName),
         escape(d.industry),
         escape(d.location),
-        escape(d.contactEmail),
         escape(d.approvalStatus),
         escape(d.verified),
         escape(d.createdAt),
@@ -1420,13 +1393,14 @@ export class AdminService {
     }
 
     if (type === 'students') {
-      const data = await this.getStudents();
-      const headers = ['UID', 'Full Name', 'Department', 'Degree', 'Readiness Score', 'Interests Count', 'Created At'];
+      const data = await this.getStudents({ limitCount: boundedLimit });
+      const headers = ['UID', 'Full Name', 'Department', 'Degree', 'Institution ID', 'Readiness Score', 'Interests Count', 'Created At'];
       const rows = data.map((d) => [
         escape(d.uid),
         escape(d.fullName),
         escape(d.department),
         escape(d.degree),
+        escape(d.institutionId || ''),
         escape(d.readinessScore),
         escape(d.interests?.length || 0),
         escape(d.createdAt),
@@ -1435,7 +1409,7 @@ export class AdminService {
     }
 
     if (type === 'opportunities') {
-      const data = await this.getOpportunities();
+      const data = await this.getOpportunities({ limitCount: boundedLimit });
       const headers = ['ID', 'Title', 'Company', 'Type', 'Location', 'Status', 'Applied Count', 'Created At'];
       const rows = data.map((d) => [
         escape(d.id),
@@ -1451,7 +1425,7 @@ export class AdminService {
     }
 
     if (type === 'audit_logs') {
-      const data = await this.getAuditLogs({ limitCount: 500 });
+      const data = await this.getAuditLogs({ limitCount: boundedLimit });
       const headers = ['ID', 'Action', 'Performed By', 'Target ID', 'Target Type', 'Previous Status', 'New Status', 'Reason', 'Timestamp'];
       const rows = data.map((d) => [
         escape(d.id),
